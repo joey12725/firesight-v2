@@ -238,6 +238,50 @@ struct Current {
     path_index: u64,
     tally: PathTally,
     sample: Option<SamplePath>,
+    /// Slot of the standing counts this path occupies in each recorded year. Its
+    /// outcome is known only at `end_path`, which adds them up; the buffer is then
+    /// emptied and reused, so a path allocates nothing.
+    stood: Vec<u16>,
+    /// Whether an earlier recorded year ended `depleted`.
+    ran_out: bool,
+}
+
+/// Balance cells of the standing counts: everything under $1,024, then
+/// [`STANDING_PER_DOUBLING`] per doubling up to the histogram's limit.
+pub(crate) const STANDING_BALANCES: usize =
+    1 + (hist::MAG_BINS / hist::HIST_SUB_BINS - 1) * STANDING_PER_DOUBLING;
+/// Balance cells per doubling, in equal dollar steps (1, 1.25, 1.5 and 1.75 times the
+/// power of two), so each is 14% to 25% of its value wide.
+const STANDING_PER_DOUBLING: usize = 4;
+/// Cells of one ground (working or retired): the balances, then one for lives that had
+/// already run out of money.
+pub(crate) const STANDING_CELLS: usize = STANDING_BALANCES + 1;
+/// Counters per year: two grounds of cells, each split by whether the life held.
+const STANDING_SLOTS: usize = 2 * STANDING_CELLS * 2;
+
+/// Lower edge of balance cell `cell` in dollars; `STANDING_BALANCES` gives the last
+/// cell's upper edge.
+pub(crate) fn standing_edge(cell: usize) -> f64 {
+    if cell == 0 {
+        0.0
+    } else {
+        hist::mag_edge(
+            hist::HIST_SUB_BINS + (cell - 1) * (hist::HIST_SUB_BINS / STANDING_PER_DOUBLING),
+        )
+    }
+}
+
+/// The slot, before the outcome, of a household-year.
+fn standing_slot(investable: f64, retired: bool, ran_out: bool) -> u16 {
+    let cell = if ran_out {
+        STANDING_BALANCES
+    } else {
+        let linear_end = hist::ZERO_BIN + 1 + hist::HIST_SUB_BINS;
+        hist_bin(investable)
+            .checked_sub(linear_end)
+            .map_or(0, |b| 1 + b / (hist::HIST_SUB_BINS / STANDING_PER_DOUBLING))
+    };
+    (usize::from(retired) * STANDING_CELLS + cell) as u16
 }
 
 /// Mergeable aggregate of any number of paths.
@@ -273,6 +317,10 @@ pub struct Accumulator {
     pub scalars: Vec<ScalarChunk>,
     /// Sample paths sorted by `path_index`.
     pub samples: Vec<SamplePath>,
+    /// Where lives stood at each year end and what became of them:
+    /// `[year][working, retired][cell][failed, held]` flattened. Cells are balances of
+    /// investable assets, then one for lives already out of money.
+    pub(crate) standing: Vec<u32>,
     current: Current,
 }
 
@@ -312,6 +360,7 @@ struct Totals<'a> {
     cuts: &'a [u32],
     sums: &'a [i64],
     shortfall: &'a [i64],
+    standing: &'a [u32],
 }
 
 impl<'a> Totals<'a> {
@@ -323,12 +372,13 @@ impl<'a> Totals<'a> {
             cuts: &acc.cuts,
             sums: &acc.sums,
             shortfall: &acc.shortfall,
+            standing: &acc.standing,
         }
     }
 }
 
 /// Decodes serialised bytes and checks every structural invariant except the packed
-/// histograms (the caller unpacks or adds them, which checks them).
+/// histograms and standing counts (the caller unpacks or adds them, which checks them).
 fn decode_wire(bytes: &[u8]) -> Result<WireOwned, AccumulatorError> {
     let decode = |e: postcard::Error| AccumulatorError::Decode(e.to_string());
     let bad = |what: &str| AccumulatorError::Decode(what.to_string());
@@ -382,6 +432,12 @@ fn decode_wire(bytes: &[u8]) -> Result<WireOwned, AccumulatorError> {
     Ok(wire)
 }
 
+/// The standing counts of a decoded accumulator.
+fn unpack_standing(wire: &WireOwned) -> Result<Vec<u32>, AccumulatorError> {
+    hist::unpack(&wire.standing, wire.years as usize, STANDING_SLOTS)
+        .ok_or_else(|| AccumulatorError::Decode("standing counts are malformed".into()))
+}
+
 /// Adds histogram counts element-wise.
 fn add_counts(into: &mut [u32], from: &[u32]) {
     for (a, b) in into.iter_mut().zip(from) {
@@ -409,6 +465,7 @@ struct WireRef<'a> {
     shortfall: &'a [i64],
     scalars: &'a [ScalarChunk],
     samples: &'a [SamplePath],
+    standing: &'a [u8],
 }
 
 #[derive(Deserialize)]
@@ -424,12 +481,13 @@ struct WireOwned {
     shortfall: Vec<i64>,
     scalars: Vec<ScalarChunk>,
     samples: Vec<SamplePath>,
+    standing: Vec<u8>,
 }
 
 impl Accumulator {
     /// Layout version written by this build. Bump whenever a field, the histogram
     /// grid or one of the series / scalar enums changes.
-    pub const VERSION: u32 = 7;
+    pub const VERSION: u32 = 8;
 
     /// An empty accumulator for a horizon of `years` calendar years.
     pub fn new(years: u32) -> Accumulator {
@@ -446,6 +504,7 @@ impl Accumulator {
             shortfall: vec![0; y],
             scalars: Vec::new(),
             samples: Vec::new(),
+            standing: vec![0; y * STANDING_SLOTS],
             current: Current::default(),
         }
     }
@@ -477,6 +536,7 @@ impl Accumulator {
             cuts: &other.cuts,
             sums: &other.sums,
             shortfall: &other.shortfall,
+            standing: &other.standing,
         };
         self.absorb(totals, other.scalars, other.samples);
         Ok(())
@@ -490,6 +550,8 @@ impl Accumulator {
     pub fn merge_bytes(&mut self, bytes: &[u8]) -> Result<(), AccumulatorError> {
         let wire = decode_wire(bytes)?;
         self.check_mergeable(wire.version, wire.years, &wire.scalars)?;
+        // Unpacked, and so checked, before anything is added.
+        let standing = unpack_standing(&wire)?;
         if !hist::add_packed(&wire.hist, &mut self.hist) {
             return Err(AccumulatorError::Decode("histograms are malformed".into()));
         }
@@ -500,6 +562,7 @@ impl Accumulator {
             cuts: &wire.cuts,
             sums: &wire.sums,
             shortfall: &wire.shortfall,
+            standing: &standing,
         };
         self.absorb(totals, wire.scalars, wire.samples);
         Ok(())
@@ -514,7 +577,8 @@ impl Accumulator {
                 || self.months.len() != other.months.len()
                 || self.cuts.len() != other.cuts.len()
                 || self.sums.len() != other.sums.len()
-                || self.shortfall.len() != other.shortfall.len())
+                || self.shortfall.len() != other.shortfall.len()
+                || self.standing.len() != other.standing.len())
         {
             return Err(AccumulatorError::Incompatible("array sizes differ".into()));
         }
@@ -541,6 +605,7 @@ impl Accumulator {
             || self.months.len() != y
             || self.cuts.len() != y * CUT_COUNTS
             || self.sums.len() != y * YearSeries::COUNT
+            || self.standing.len() != y * STANDING_SLOTS
         {
             return Err(AccumulatorError::Incompatible("array sizes differ".into()));
         }
@@ -601,6 +666,7 @@ impl Accumulator {
         for (a, b) in self.shortfall.iter_mut().zip(other.shortfall) {
             *a += b;
         }
+        add_counts(&mut self.standing, other.standing);
         self.paths += other.paths;
         if !samples.is_empty() {
             self.samples.extend(samples);
@@ -609,11 +675,12 @@ impl Accumulator {
     }
 
     /// Serialises to the compact binary form passed between workers: postcard, with
-    /// the histograms run-length packed (see `hist::pack`). Equal accumulators give
+    /// the histograms and standing counts run-length packed (see `hist::pack`). Equal accumulators give
     /// equal bytes. A path in progress (between `begin_path` and `end_path`) is not
     /// included.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let packed = hist::pack(&self.hist);
+        let packed = hist::pack(&self.hist, HIST_BINS);
+        let standing = hist::pack(&self.standing, STANDING_SLOTS);
         postcard::to_allocvec(&WireRef {
             version: self.version,
             years: self.years,
@@ -626,6 +693,7 @@ impl Accumulator {
             shortfall: &self.shortfall,
             scalars: &self.scalars,
             samples: &self.samples,
+            standing: &standing,
         })
         .expect("Accumulator serialisation cannot fail")
     }
@@ -634,8 +702,13 @@ impl Accumulator {
     /// every structural invariant, so corrupt input is an error and never a panic.
     pub fn from_bytes(bytes: &[u8]) -> Result<Accumulator, AccumulatorError> {
         let wire = decode_wire(bytes)?;
-        let hist = hist::unpack(&wire.hist, HistSeries::COUNT * wire.years as usize)
-            .ok_or_else(|| AccumulatorError::Decode("histograms are malformed".into()))?;
+        let hist = hist::unpack(
+            &wire.hist,
+            HistSeries::COUNT * wire.years as usize,
+            HIST_BINS,
+        )
+        .ok_or_else(|| AccumulatorError::Decode("histograms are malformed".into()))?;
+        let standing = unpack_standing(&wire)?;
         Ok(Accumulator {
             version: wire.version,
             years: wire.years,
@@ -648,6 +721,7 @@ impl Accumulator {
             shortfall: wire.shortfall,
             scalars: wire.scalars,
             samples: wire.samples,
+            standing,
             current: Current::default(),
         })
     }
@@ -692,6 +766,13 @@ impl Accumulator {
             .iter()
             .map(|&c| u64::from(c))
             .sum()
+    }
+
+    /// Lives standing in each cell of one year and ground: `[failed, held]` per cell,
+    /// the balances in ascending order and then the lives already out of money.
+    pub(crate) fn standing(&self, year: usize, retired: bool) -> &[u32] {
+        let at = year * STANDING_SLOTS + usize::from(retired) * STANDING_CELLS * 2;
+        &self.standing[at..at + STANDING_CELLS * 2]
     }
 
     /// Inserts one path's scalar row, keeping chunks sorted and coalesced.
@@ -745,7 +826,12 @@ impl Accumulator {
 impl Recorder for Accumulator {
     fn begin_path(&mut self, path_index: u64) {
         debug_assert!(!self.current.active, "begin_path without end_path");
+        let mut stood = std::mem::take(&mut self.current.stood);
+        stood.clear();
+        stood.reserve(self.years as usize);
         self.current = Current {
+            stood,
+            ran_out: false,
             active: true,
             path_index,
             tally: PathTally::default(),
@@ -795,6 +881,14 @@ impl Recorder for Accumulator {
             let slot = &mut self.shortfall[year_index];
             *slot = slot.saturating_add(short.round() as i64);
         }
+        self.current.ran_out |= record.status == Status::Depleted;
+        // Pushed once per recorded year: records come in year order without gaps.
+        debug_assert_eq!(self.current.stood.len(), year_index, "years out of order");
+        self.current.stood.push(standing_slot(
+            values[HistSeries::Investable.index()],
+            record.retired,
+            self.current.ran_out,
+        ));
         let flags = self.current.tally.record(record, &values);
         let cuts = &mut self.cuts[year_index * CUT_COUNTS..(year_index + 1) * CUT_COUNTS];
         cuts[0] += u32::from(flags.retired);
@@ -815,9 +909,19 @@ impl Recorder for Accumulator {
 
     fn end_path(&mut self, end: &PathEnd) {
         debug_assert!(self.current.active, "end_path without begin_path");
-        let current = std::mem::take(&mut self.current);
+        let mut current = std::mem::take(&mut self.current);
         let mut row = end.scalars;
         current.tally.finish(&mut row);
+        let held = usize::from(row[PathScalar::Success.index()] == 1.0);
+        for (year, slot) in self
+            .standing
+            .chunks_exact_mut(STANDING_SLOTS)
+            .zip(&current.stood)
+        {
+            year[usize::from(*slot) * 2 + held] += 1;
+        }
+        current.stood.clear();
+        self.current.stood = current.stood;
         self.insert_row(current.path_index, &row);
         self.paths += 1;
         if let Some(sample) = current.sample {
@@ -989,6 +1093,64 @@ mod tests {
                 spending: vec![12_000, 40_000, 12_500],
             }]
         );
+    }
+
+    #[test]
+    fn standing_joins_each_year_to_the_outcome() {
+        let mut acc = Accumulator::new(4);
+        hand_path(&mut acc, 0); // fails
+        let cell_of = |v: f64| {
+            (0..STANDING_BALANCES)
+                .find(|&c| v < standing_edge(c + 1))
+                .unwrap()
+        };
+        let at = |acc: &Accumulator, y, retired, cell: usize| {
+            let s = acc.standing(y, retired);
+            [s[cell * 2], s[cell * 2 + 1]]
+        };
+        assert_eq!(at(&acc, 0, false, cell_of(100_000.4)), [1, 0]);
+        assert_eq!(at(&acc, 1, true, cell_of(60_000.0)), [1, 0]);
+        // The year it runs out it leaves the balances for the last cell.
+        assert_eq!(at(&acc, 2, true, STANDING_BALANCES), [1, 0]);
+
+        // A life with the same first year that holds lands beside it.
+        acc.begin_path(1);
+        acc.record_year(
+            0,
+            &year(
+                Status::Working,
+                false,
+                12,
+                &[(YearSeries::BalanceTaxable, 100_000.0)],
+            ),
+        );
+        let mut end = PathEnd::default();
+        end.set_outcome(None);
+        acc.end_path(&end);
+        assert_eq!(at(&acc, 0, false, cell_of(100_000.0)), [1, 1]);
+        for y in 0..4 {
+            let total: u32 = [false, true].iter().flat_map(|r| acc.standing(y, *r)).sum();
+            assert_eq!(u64::from(total), acc.alive(y));
+        }
+    }
+
+    #[test]
+    fn standing_cells_match_their_edges() {
+        for c in 0..STANDING_BALANCES {
+            let (lo, hi) = (standing_edge(c), standing_edge(c + 1));
+            assert!(lo < hi);
+            assert_eq!(usize::from(standing_slot(lo, false, false)), c);
+            assert_eq!(usize::from(standing_slot(hi * 0.999_999, false, false)), c);
+        }
+        assert_eq!(standing_edge(1), 1_024.0);
+        assert_eq!(standing_edge(5), 2_048.0);
+        assert_eq!(standing_edge(STANDING_BALANCES), hist::HIST_MAX);
+        // Beyond the grid clamps into the last cell, below it into the first.
+        assert_eq!(
+            usize::from(standing_slot(1e300, true, false)),
+            STANDING_CELLS + STANDING_BALANCES - 1
+        );
+        assert_eq!(standing_slot(-5.0, false, false), 0);
     }
 
     #[test]
@@ -1258,14 +1420,15 @@ mod tests {
             "{err}"
         );
         // The layouts before `medicaid_age` and the six equity scalars and three
-        // series were appended (two branches each called theirs version 6).
-        for v in [5u8, 6] {
+        // series were appended (two branches each called theirs version 6), and the one before the
+        // standing counts.
+        for v in [5u8, 6, 7] {
             let mut old = bytes.clone();
             old[0] = v;
             let err = Accumulator::from_bytes(&old).unwrap_err();
             assert!(
                 err.to_string()
-                    .contains(&format!("version {v} is not supported (expected 7)")),
+                    .contains(&format!("version {v} is not supported (expected 8)")),
                 "{err}"
             );
         }

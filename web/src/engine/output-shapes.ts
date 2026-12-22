@@ -66,6 +66,8 @@ export const equitySummaryShape = obj({
   ),
 });
 
+const standingGround = obj({ starts: nums, lives: arr(nums), held: arr(nums), ran_out: nums });
+
 const summaryBase = obj({
   version: num,
   paths: num,
@@ -110,6 +112,7 @@ const summaryBase = obj({
   }),
   quantiles: arr(obj({ series: histSeries, levels: arr(num, 9), values: arr(nnums, 9) }), 6),
   density: arr(obj({ series: histSeries, edges: nums, starts: nums, counts: arr(nums), zeros: nums }), 6),
+  standing: obj({ edges: nums, working: standingGround, retired: standingGround }),
   status: obj({ statuses: arr(status, 6), shares: arr(nums, 6) }),
   survival: obj({ household: nums, people: arr(nums) }),
   composition: arr(obj({ series: oneOf(T.YEAR_SERIES), kind: oneOf(T.YEAR_SERIES_KINDS), values: nnums }), 46),

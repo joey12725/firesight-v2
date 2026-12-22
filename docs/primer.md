@@ -2,7 +2,7 @@
 
 You don't need to know any personal finance to use FIRESight or read its code. This page covers the ideas it is built on, in about ten minutes. It starts with the movement the name comes from, explains why a single forecast misleads, shows how to read FIRESight's answers, and ends with a [glossary](#glossary) of every term the app and the docs use.
 
-**Contents:** [What FIRE is](#what-fire-is) · [The arithmetic](#the-arithmetic-the-4-rule) · [Why one forecast is not enough](#why-one-forecast-is-not-enough) · [Monte Carlo, simply](#monte-carlo-simply) · [Reading FIRESight's answer](#reading-firesights-answer) · [The eight views](#the-eight-views) · [Glossary](#glossary)
+**Contents:** [What FIRE is](#what-fire-is) · [The arithmetic](#the-arithmetic-the-4-rule) · [Why one forecast is not enough](#why-one-forecast-is-not-enough) · [Monte Carlo, simply](#monte-carlo-simply) · [Reading FIRESight's answer](#reading-firesights-answer) · [The nine views](#the-nine-views) · [Glossary](#glossary)
 
 ## What FIRE is
 
@@ -71,12 +71,13 @@ Below that, every chart has a plain sentence above it saying what it shows ("Med
 
 Most charts are **dot plots of 100 dots**, each dot one equally likely life. You can read a probability by counting dots, with no statistics needed.
 
-## The eight views
+## The nine views
 
 | View | The question it answers |
 |---|---|
 | **Overview** | When does work become optional, and how sure is that? |
 | **Outcomes** | How wide is the range of lives, and what separates the good ones from the bad? |
+| **From here** | When I am older and have this much, am I still all right, and how far could it fall? |
 | **Cash flow** | Where does the money come from and go, at every age? |
 | **Equity** | What could my startup stock and options pay, and does the plan hold if they pay nothing? Shown only when the plan holds private-company equity. |
 | **What matters** | Which decisions move my result most, and which risks are out of my hands? |
@@ -97,6 +98,7 @@ Terms are grouped by topic. Where FIRESight uses a word in a specific sense, tha
 - **Spending delivered.** Spending actually paid for, as a share of the plan's budget.
 - **Lever.** A setting you can change, such as spending, withdrawal rate, salary, claiming age or stock share. *What matters* tests each one.
 - **Paired scenario.** A variant of your plan run on exactly the same simulated futures (same markets, layoffs and death dates), so the difference between the two is caused by your change and not by luck.
+- **Room to fall.** On *From here*: how much a household that has stopped work could lose at a given age before fewer than the chosen number of lives (85 of 100 by default) that stood at that lower balance went on to hold.
 - **Today's dollars.** Every figure is adjusted for inflation back to the plan's start, so $1M at 70 means what $1M buys now. Economists call these *real* dollars. *Nominal* dollars are the face value at the time.
 - **Seed.** The number that fixes the random dice. The same plan and seed give byte-identical results anywhere.
 

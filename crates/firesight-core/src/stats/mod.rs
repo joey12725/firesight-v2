@@ -45,9 +45,9 @@ pub use summary::{
     DigestRate, DigestSpending, DigestSpread, EquityConditional, EquityOutcomeShare, EquitySummary,
     FactorShare, FailureAttribution, FailureShare, Headline, MeanSeries, PathPick, QuantileCurves,
     ScalarContrast, ScalarDistribution, Scatter, ScatterColumn, SpendingByYear, SpendingDelivery,
-    StatusStack, Summary, SummaryContext, SummaryDigest, Survival, DENSITY_GROUP, DIGEST_CAUSES,
-    DISTRIBUTION_BINS, DOTS, MIN_PATHS_PER_OUTCOME, QUANTILE_LEVELS, SCATTER_COLUMNS, SCATTER_MAX,
-    SUMMARY_VERSION,
+    Standing, StandingGround, StatusStack, Summary, SummaryContext, SummaryDigest, Survival,
+    DENSITY_GROUP, DIGEST_CAUSES, DISTRIBUTION_BINS, DOTS, MIN_PATHS_PER_OUTCOME, QUANTILE_LEVELS,
+    SCATTER_COLUMNS, SCATTER_MAX, SUMMARY_VERSION,
 };
 pub use trace::{
     PathTrace, TraceAnnual, TraceColumn, TraceRecorder, TraceScalar, TraceTaxLine, TraceTaxReturn,

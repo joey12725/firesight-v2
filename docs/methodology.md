@@ -3711,6 +3711,40 @@ is no equity cause among the failure labels: a life that fails because the compa
 paid nothing keeps the label it would have had, and the split by outcome is where
 the difference shows (section 6.8).
 
+### 13.1 The odds from a later age and balance
+
+The *From here* view turns the question round: of the simulated lives that stood at age
+`a` with savings `b`, how many held? Each December (or in the month of the last death)
+every living path is counted once by its investable assets in today's dollars, in cells
+that split each doubling of balance into four equal dollar steps, separately for lives
+still working and lives that have stopped. At the end of the path its success flag is added to every cell it passed
+through. Nothing is simulated again, and the shares over all cells of the first year add
+up to the headline.
+
+- **Two grounds, never mixed.** At one age and balance, a life still working and a life
+  that has stopped have very different odds.
+- **The lines.** Shares pool the years either side at half weight and are made
+  non-decreasing in balance (pool adjacent violators). The shaded interval uses one
+  year's lives only, because neighbouring years hold mostly the same lives (Wilson, 95%).
+  A cell needs 100 lives to be drawn.
+- **Flat is tested, not assumed.** At each age the best-off and worst-off fifth by
+  balance are compared. When the gap is inside its 95% interval, or under 5 lives of 100,
+  the view says balance tells you little and quotes the share over everyone, unless the
+  fifths between them differ by more, which it reports as odds that do not rise steadily.
+  While working, a cell whose own count is clearly at odds with the smoothed curve (3
+  standard errors and 2 lives of 100) is reported the same way.
+  While working
+  the gap can be negative: richer lives stop sooner and have longer to fund.
+- **Room to fall is for lives that have stopped.** The map is a conditional share, not
+  an effect: lives at one balance also differ in markets, health and home. As a check, the
+  engine was made to cut every stopped life's balances by 30% in one January, and the true
+  outcome was compared with the map's reading at the lower balance (50 groups, three demo
+  households). It was within 3 lives of 100 in 46 of them; the other four were 3.5 to 6.7
+  too pessimistic. The same test failed for lives still working, who can answer a loss by
+  working longer, so the view offers no "room to fall" there. Slow declines, other sizes
+  of loss and the landlord and startup demos were not tested.
+- **Lives that had already run out** are left off the map and counted in its caption.
+
 ## 14. Monte Carlo design
 
 **Random streams.** The generator is xoshiro256++, seeded through SplitMix64, with
