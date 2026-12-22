@@ -63,12 +63,13 @@ To try your own numbers, use the seven-question guided setup or describe your si
 
 <p align="center"><img src="docs/images/hero-overview.png" alt="FIRESight overview: in 92 of 100 simulated lives the plan holds; a dot plot of the age work becomes optional; a density fan of net worth across a lifetime" width="100%"></p>
 
-**Eight views**, each built around one question, with a plain-English sentence above every chart:
+**Nine views**, each built around one question, with a plain-English sentence above every chart:
 
 | View | Question |
 |---|---|
 | Overview | When does work become optional, and how sure is that? |
 | Outcomes | How wide is the range of lives, and what separates the good from the bad? |
+| From here | When I am older and have this much, am I still all right, and how far could it fall? |
 | Cash flow | Where does the money come from and go, at every age? |
 | Equity | What could my startup stock and options pay, and does the plan hold if they pay nothing? |
 | What matters | Which of my decisions move the result, and which risks are out of my hands? |
@@ -129,7 +130,7 @@ You can bring your own Anthropic API key, which stays in your browser and goes o
 
 Two more ways for an AI to work with a plan, besides the built-in assistant. Both are new, and neither has met a real hosted client yet: read the status lines.
 
-**An agent in your browser (WebMCP).** Where the browser offers [WebMCP](https://github.com/webmachinelearning/webmcp), the page registers 24 tools with it: read the open plan, build one from a description, simulate, compare, propose changes, open a view and read its charts as rows. The page asks you before an agent reads anything, shows every proposed change as a card to accept or decline, and can switch the whole thing off in Settings. *Status: WebMCP is experimental and exists only in Chromium behind a flag or an origin trial. The tools pass an end-to-end run through the browser's own API in Chrome 157 and 158 and Chromium 159; no real agent has driven them.* [docs/webmcp.md](docs/webmcp.md)
+**An agent in your browser (WebMCP).** Where the browser offers [WebMCP](https://github.com/webmachinelearning/webmcp), the page registers 25 tools with it: read the open plan, build one from a description, simulate, compare, propose changes, open a view and read its charts as rows. The page asks you before an agent reads anything, shows every proposed change as a card to accept or decline, and can switch the whole thing off in Settings. *Status: WebMCP is experimental and exists only in Chromium behind a flag or an origin trial. The tools pass an end-to-end run through the browser's own API in Chrome 157, 158 and 160 and Chromium 159; no real agent has driven them.* [docs/webmcp.md](docs/webmcp.md)
 
 **An agent outside your browser (hosted MCP server).** With an account, Claude, Claude Code, ChatGPT, Cursor or any MCP client can connect to `/api/mcp` and read, create, change and simulate the plans in that account, with the same engine. Every result carries a link, and the plan opens on the website at that link, charts and all, for you and nobody else. If you have it open, the page updates when the agent writes. Sign the client in with OAuth, or give it an API key you create on the account page (read-only or read-write, revocable). *Status: runs and is tested locally end to end; not deployed, and the OAuth flow has not been tried with claude.ai or ChatGPT.* [docs/mcp.md](docs/mcp.md)
 
@@ -248,7 +249,7 @@ flowchart LR
     store --> pool[Worker pool]
     pool --> w1[wasm engine] & w2[wasm engine] & w3[wasm engine ...]
     w1 & w2 & w3 --> coord[Coordinator worker<br/>merge + summarise]
-    coord --> views[Eight views]
+    coord --> views[Nine views]
     assistant[Claude assistant] -- tools --> pool
     assistant -- proposes patches --> store
   end

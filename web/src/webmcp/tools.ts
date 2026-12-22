@@ -19,9 +19,11 @@ import type { Scenario } from '@/state/profile-store';
 import type { RunState } from '@/state/run-store';
 import { abortable, sleep } from './core';
 import { GUIDE_TOPICS, guideEssentials, guideTopic, type GuideTopic } from './guide';
+import { oddsFromHere, type OddsInput } from './odds';
 import { headlineFigures, planFacts, RESULT_NOTES, scenarioFigures } from './results';
+import { OUTPUT_SCHEMAS } from './output-schemas';
 import type { ApprovalAnswer, ApprovalRequest } from './agent-store';
-import { AgentError, type AgentContext, type AgentTool, type Json, type ToolAnnotations } from './types';
+import { AgentError, type AgentContext, type AgentTool, type Json, type ToolAnnotations, type ToolSpec } from './types';
 
 const READ: ToolAnnotations = { readOnlyHint: true, consequentialHint: false, untrustedContentHint: false };
 /** A read whose result can carry text a person typed. */
@@ -99,7 +101,7 @@ async function confirmReplacing(ctx: AgentContext, tool: string, signal: AbortSi
 
 // ---- state and guide --------------------------------------------------------------
 
-const getAppState: AgentTool<Record<string, never>> = {
+const getAppState: ToolSpec<Record<string, never>> = {
   name: 'get_app_state',
   title: 'FIRESight: what is open',
   description:
@@ -155,17 +157,17 @@ const getAppState: AgentTool<Record<string, never>> = {
       next: !allowed
         ? 'The first tool that reads or changes the plan makes the page ask the user for permission; that call waits for their answer.'
         : plan
-          ? 'get_plan reads the plan; get_results reads the figures on screen; show_view and list_charts work with the charts.'
+          ? 'get_plan reads the plan; get_results reads the figures on screen; odds_from_here says how the plan fares from a later age and balance; show_view and list_charts work with the charts.'
           : 'No plan is open: create_plan (from a profile), open_demo or open_plan.',
     };
   },
 };
 
-const getGuide: AgentTool<{ topic?: GuideTopic }> = {
+const getGuide: ToolSpec<{ topic?: GuideTopic }> = {
   name: 'get_guide',
   title: 'FIRESight: how to work with a plan',
   description:
-    'The rules for working with FIRESight correctly: read this once before you state any figure or change a plan. Without a topic it returns the essentials (where figures may come from, how to read results including units and the definitions of success, fi, depletion and home_sale, how paired comparisons and within_noise work, the patch syntax for changing a plan, and what the model leaves out). topic "schema" returns the map of every field in a plan, needed before writing a patch or building a plan from a description. The other topics (start, results, patches, limits) return one part of the essentials. Static text; it reads nothing from the user\'s plan.',
+    'The rules for working with FIRESight correctly: read this once before you state any figure or change a plan. Without a topic it returns the essentials (where figures may come from, how to read results including units and the definitions of success, fi, depletion and home_sale, how paired comparisons and within_noise work, the patch syntax for changing a plan, and what the model leaves out). topic "schema" returns the map of the fields in a plan, needed before writing a patch or building a plan from a description. The other topics (start, results, patches, limits) return one part of the essentials. Static text; it reads nothing from the user\'s plan.',
   inputSchema: {
     type: 'object',
     properties: { topic: { type: 'string', enum: GUIDE_TOPICS, description: 'One part of the guide. Omit for the essentials (everything but the schema map).' } },
@@ -187,7 +189,7 @@ const getGuide: AgentTool<{ topic?: GuideTopic }> = {
 
 // ---- plans ------------------------------------------------------------------------
 
-const openDemo: AgentTool<{ slug: string }> = {
+const openDemo: ToolSpec<{ slug: string }> = {
   name: 'open_demo',
   title: 'FIRESight: open a demo plan',
   description:
@@ -227,7 +229,7 @@ function unwrapPlanFile(value: Record<string, unknown>): { profile: unknown; sce
   };
 }
 
-const createPlan: AgentTool<{ profile: Record<string, unknown>; name?: string }> = {
+const createPlan: ToolSpec<{ profile: Record<string, unknown>; name?: string }> = {
   name: 'create_plan',
   title: 'FIRESight: create a plan',
   description:
@@ -272,7 +274,7 @@ const createPlan: AgentTool<{ profile: Record<string, unknown>; name?: string }>
   },
 };
 
-const openPlan: AgentTool<{ id: string }> = {
+const openPlan: ToolSpec<{ id: string }> = {
   name: 'open_plan',
   title: 'FIRESight: open a saved plan',
   description:
@@ -363,7 +365,7 @@ async function runEngineTool(ctx: AgentContext, name: string, input: unknown, si
   return object;
 }
 
-function engineTool(name: string, source: string, overlay: { title: string; description: string; annotations: ToolAnnotations; consent?: 'none'; needsPlan?: boolean; after?: (result: Json, ctx: AgentContext, input: Json) => Json }): AgentTool<Json> {
+function engineTool(name: string, source: string, overlay: { title: string; description: string; annotations: ToolAnnotations; consent?: 'none'; needsPlan?: boolean; after?: (result: Json, ctx: AgentContext, input: Json) => Json }): ToolSpec<Json> {
   const spec = TOOLS.find((t) => t.name === source);
   if (!spec) throw new Error(`No assistant tool named ${source}`);
   const needsPlan = overlay.needsPlan ?? true;
@@ -415,7 +417,7 @@ const runSimulation = engineTool('run_simulation', 'run_simulation', {
   annotations: READ,
 });
 
-const tryScenario: AgentTool<{ name: string; ops: PatchOp[]; keep?: boolean; paths?: number }> = {
+const tryScenario: ToolSpec<{ name: string; ops: PatchOp[]; keep?: boolean; paths?: number }> = {
   ...engineTool('try_scenario', 'try_scenario', {
     title: 'FIRESight: compare a what-if with the plan',
     description:
@@ -493,15 +495,15 @@ const lookupCostOfLiving = engineTool('lookup_cost_of_living', 'lookup_cost_of_l
 
 // ---- what the user is looking at ---------------------------------------------------
 
-const showView: AgentTool<{ view?: string; life_path?: number }> = {
+const showView: ToolSpec<{ view?: string; life_path?: number }> = {
   name: 'show_view',
   title: 'FIRESight: show a results view',
   description:
-    'Put a results view in front of the user: the app navigates to it, as if they had clicked its tab. Use it so the user sees the chart that answers their question; you cannot send them an image, so point at the page. Views: overview (the answer in one sentence, net worth over time), outcomes (distributions and when things happen), cash-flow (income, spending and tax year by year), equity (a private company\'s options and shares, shown only for plans that have them), what-matters (what moves the result), scenarios (saved what-ifs beside the plan), life-stories (one simulated life at a time), assumptions (what the model assumes). Give life_path (a path id from inspect_life, a digest\'s trace_paths or a chart) to open that one simulated life in life-stories. Returns the view now shown and its address. Follow with list_charts to read what the view shows. Changes nothing in the plan.',
+    'Put a results view in front of the user: the app navigates to it, as if they had clicked its tab. Use it so the user sees the chart that answers their question; you cannot send them an image, so point at the page. Views: overview (the answer in one sentence, net worth over time), outcomes (distributions and when things happen), from-here (the odds given an age and a balance, and how far savings could fall), cash-flow (income, spending and tax year by year), equity (a private company\'s options and shares, shown only for plans that have them), what-matters (what moves the result), scenarios (saved what-ifs beside the plan), life-stories (one simulated life at a time), assumptions (what the model assumes). Give life_path (a path id from inspect_life, a digest\'s trace_paths or a chart) to open that one simulated life in life-stories. Returns the view now shown and its address. Follow with list_charts to read what the view shows. Changes nothing in the plan.',
   inputSchema: {
     type: 'object',
     properties: {
-      view: { type: 'string', enum: ['overview', 'outcomes', 'cash-flow', 'equity', 'what-matters', 'scenarios', 'life-stories', 'assumptions'], description: 'The view to show. Optional when life_path is given (life-stories is implied).' },
+      view: { type: 'string', enum: ['overview', 'outcomes', 'from-here', 'cash-flow', 'equity', 'what-matters', 'scenarios', 'life-stories', 'assumptions'], description: 'The view to show. Optional when life_path is given (life-stories is implied).' },
       life_path: { type: 'integer', minimum: 0, maximum: 10_000_000, description: 'The path id of one simulated life to open in life-stories.' },
     },
     additionalProperties: false,
@@ -531,7 +533,51 @@ const showView: AgentTool<{ view?: string; life_path?: number }> = {
  */
 const settled = (run: RunState) => (run.status === 'done' && !run.stale && run.scenarios.every((s) => s.pairing !== 'pending')) || run.status === 'blocked' || run.status === 'error' || run.status === 'idle';
 
-const getResults: AgentTool<{ wait?: boolean; timeout_seconds?: number }> = {
+/**
+ * The page's own run of the plan as it now stands, waiting for it to finish unless told not to. Throws an
+ * `AgentError` that says what to do when there are no figures: errors in the plan, a failed run, a run that
+ * has only just started. Never hands back a run from before the latest change.
+ */
+async function pageRun(ctx: AgentContext, input: { wait?: boolean; timeout_seconds?: number }, signal: AbortSignal): Promise<{ run: RunState; summary: NonNullable<RunState['summary']>; complete: boolean; progress: Json }> {
+  const wait = input.wait ?? true;
+  const timeoutMs = (input.timeout_seconds ?? 90) * 1000;
+  if (wait && !settled(ctx.app.run())) {
+    let stop = () => {};
+    const finished = new Promise<void>((resolve) => {
+      stop = ctx.app.onRun(() => settled(ctx.app.run()) && resolve());
+    });
+    try {
+      await Promise.race([abortable(finished, signal), sleep(timeoutMs, signal)]);
+    } finally {
+      stop();
+    }
+  }
+  const run = ctx.app.run();
+  const progress = { status: run.status, lives_done: run.done, lives_total: run.total };
+  if (run.status === 'blocked') {
+    const errors = ctx.app.store.report().errors;
+    throw new AgentError('plan_has_errors', `The plan cannot be simulated until its validation errors are fixed (use edit_plan): ${errors.slice(0, 8).map(issue).join(' | ')}`, { errors: errors.slice(0, 20).map(issue) });
+  }
+  if (run.status === 'error') {
+    throw new AgentError(
+      'simulation_failed',
+      run.error?.kind === 'not_implemented'
+        ? 'The simulation engine in this build cannot run yet, so there are no results. Tell the user plainly that no figures are available; do not estimate any.'
+        : `The simulation failed: ${run.error?.message ?? 'unknown error'}. Give no figures.`,
+    );
+  }
+  if (run.status === 'idle') throw new AgentError('no_results', 'The page has not simulated this plan yet. Call again in a moment.', { retryable: true, ...progress });
+  const complete = settled(run);
+  // `queued`: the plan has changed and the new run has not started, so what is held is the plan before the change.
+  if (!run.summary || run.stale || run.status === 'queued') {
+    throw new AgentError('still_running', 'The simulation of the current plan has not produced figures yet. Call again (it waits), with a longer timeout_seconds for a large run.', { retryable: true, ...progress });
+  }
+  return { run, summary: run.summary, complete, progress };
+}
+
+const INCOMPLETE = 'The run is still refining: these figures are from the lives simulated so far and will move a little. Call again to wait for the final ones.';
+
+const getResults: ToolSpec<{ wait?: boolean; timeout_seconds?: number }> = {
   name: 'get_results',
   title: 'FIRESight: the figures on screen',
   description:
@@ -548,46 +594,14 @@ const getResults: AgentTool<{ wait?: boolean; timeout_seconds?: number }> = {
   consent: 'required',
   async run(input, ctx, call) {
     const plan = requirePlan(ctx);
-    const wait = input.wait ?? true;
-    const timeoutMs = (input.timeout_seconds ?? 90) * 1000;
-    if (wait && !settled(ctx.app.run())) {
-      let stop = () => {};
-      const finished = new Promise<void>((resolve) => {
-        stop = ctx.app.onRun(() => settled(ctx.app.run()) && resolve());
-      });
-      try {
-        await Promise.race([abortable(finished, call.signal), sleep(timeoutMs, call.signal)]);
-      } finally {
-        stop();
-      }
-    }
-    const run = ctx.app.run();
-    const progress = { status: run.status, lives_done: run.done, lives_total: run.total };
-    if (run.status === 'blocked') {
-      const errors = ctx.app.store.report().errors;
-      throw new AgentError('plan_has_errors', `The plan cannot be simulated until its validation errors are fixed (use edit_plan): ${errors.slice(0, 8).map(issue).join(' | ')}`, { errors: errors.slice(0, 20).map(issue) });
-    }
-    if (run.status === 'error') {
-      throw new AgentError(
-        'simulation_failed',
-        run.error?.kind === 'not_implemented'
-          ? 'The simulation engine in this build cannot run yet, so there are no results. Tell the user plainly that no figures are available; do not estimate any.'
-          : `The simulation failed: ${run.error?.message ?? 'unknown error'}. Give no figures.`,
-      );
-    }
-    if (run.status === 'idle') throw new AgentError('no_results', 'The page has not simulated this plan yet. Call again in a moment.', { retryable: true, ...progress });
-    const complete = settled(run);
-    // `queued`: the plan has changed and the new run has not started, so what is held is the plan before the change.
-    if (!run.summary || run.stale || run.status === 'queued') {
-      throw new AgentError('still_running', 'The simulation of the current plan has not produced figures yet. Call get_results again (it waits), with a longer timeout_seconds for a large run.', { retryable: true, ...progress });
-    }
+    const { run, summary, complete, progress } = await pageRun(ctx, input, call.signal);
     const settings = ctx.app.store.run();
     return {
       plan: { id: plan.id, name: clip(plan.name || 'Untitled household') },
       complete,
-      ...(complete ? {} : { note_incomplete: 'The run is still refining: these figures are from the lives simulated so far and will move a little. Call again to wait for the final ones.', progress }),
+      ...(complete ? {} : { note_incomplete: INCOMPLETE, progress }),
       seed: settings.seed,
-      ...headlineFigures(run.summary),
+      ...headlineFigures(summary),
       ...(run.preview ? { plan_facts: planFacts(run.preview) } : {}),
       scenarios: run.scenarios.slice(0, 8).map((s) => ({
         id: s.id,
@@ -600,6 +614,39 @@ const getResults: AgentTool<{ wait?: boolean; timeout_seconds?: number }> = {
       ...(run.scenarios.length > 8 ? { scenarios_omitted: run.scenarios.length - 8 } : {}),
       view: ctx.app.activeView(),
       notes: RESULT_NOTES,
+    };
+  },
+};
+
+const oddsTool: ToolSpec<OddsInput & { wait?: boolean; timeout_seconds?: number }> = {
+  name: 'odds_from_here',
+  title: 'FIRESight: the odds from a later age and balance',
+  description:
+    "Answer \"at 60 with $1.2M, would I still be all right?\" and \"how far could my savings fall before I should worry?\". Stands at a later age with a given balance and counts what became of the simulated lives that stood there, from the page's own run: what the From here view shows. Returns held as {p, lo, hi} (share of those lives whose plan held to the end, with its 95% interval; null when too few came near); counted (from how many lives); balance_matters (while working the balance often says little; held then counts everyone at that age); line (the savings at which the odds cross keep_above lives of 100, with its interval); room_to_fall (savings less that line, negative when already short; only once work has stopped); ran_out_before (lives already out of money by then, not in held: mention them when many); map_covers (ages and balances with an answer); and summary, a sentence you can quote. These lives also differ in markets, health and home, so it is not the effect of a loss: to test a change to the plan use try_scenario.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      age: { type: 'number', minimum: 0, maximum: 120, description: "The first person's age at the spot." },
+      savings: { type: 'number', minimum: 1, maximum: 1_000_000_000, description: "Cash and investments that can be spent at that age, without the home, in today's dollars." },
+      work: { type: 'string', enum: ['stopped', 'working'], description: 'Whether work has stopped by then. Default stopped. The two are counted apart: the same balance means different things.' },
+      keep_above: { type: 'integer', enum: [70, 85, 95], description: 'The line to measure from, in lives of 100 that hold. Default 85.' },
+      wait: { type: 'boolean', description: 'Wait for the run in progress to finish. Default true.' },
+      timeout_seconds: { type: 'integer', minimum: 1, maximum: 300, description: 'How long to wait. Default 90.' },
+    },
+    required: ['age', 'savings'],
+    additionalProperties: false,
+  },
+  annotations: READ_USER_TEXT,
+  consent: 'required',
+  async run(input, ctx, call) {
+    const plan = requirePlan(ctx);
+    const { summary, complete, progress } = await pageRun(ctx, input, call.signal);
+    return {
+      plan: { id: plan.id, name: clip(plan.name || 'Untitled household') },
+      complete,
+      ...(complete ? {} : { note_incomplete: INCOMPLETE, progress }),
+      lives: summary.paths,
+      ...oddsFromHere(summary, input),
     };
   },
 };
@@ -624,7 +671,7 @@ async function chartsOnScreen(ctx: AgentContext, signal: AbortSignal) {
 
 const text = (value: string | null, max: number) => (value ? clip(value.replace(/\s+/g, ' ').trim(), max) : null);
 
-const listCharts: AgentTool<Record<string, never>> = {
+const listCharts: ToolSpec<Record<string, never>> = {
   name: 'list_charts',
   title: 'FIRESight: the charts on screen',
   description:
@@ -655,7 +702,7 @@ const cell = (value: number | string | null | undefined): number | string | null
   return Number.isInteger(value) ? value : Number(value.toPrecision(6));
 };
 
-const getChartData: AgentTool<{ chart: string; offset?: number; max_rows?: number }> = {
+const getChartData: ToolSpec<{ chart: string; offset?: number; max_rows?: number }> = {
   name: 'get_chart_data',
   title: 'FIRESight: the data behind a chart',
   description:
@@ -719,7 +766,7 @@ function requireScenario(ctx: AgentContext, id: string): Scenario {
   return scenario;
 }
 
-const listScenarios: AgentTool<Record<string, never>> = {
+const listScenarios: ToolSpec<Record<string, never>> = {
   name: 'list_scenarios',
   title: 'FIRESight: the saved scenarios',
   description:
@@ -734,7 +781,7 @@ const listScenarios: AgentTool<Record<string, never>> = {
   },
 };
 
-const setScenarioEnabled: AgentTool<{ id: string; enabled: boolean }> = {
+const setScenarioEnabled: ToolSpec<{ id: string; enabled: boolean }> = {
   name: 'set_scenario_enabled',
   title: 'FIRESight: include or leave out a scenario',
   description:
@@ -760,7 +807,7 @@ const setScenarioEnabled: AgentTool<{ id: string; enabled: boolean }> = {
   },
 };
 
-const removeScenario: AgentTool<{ id: string }> = {
+const removeScenario: ToolSpec<{ id: string }> = {
   name: 'remove_scenario',
   title: 'FIRESight: delete a scenario',
   description:
@@ -787,7 +834,7 @@ const removeScenario: AgentTool<{ id: string }> = {
   },
 };
 
-const undoAgentEdit: AgentTool<Record<string, never>> = {
+const undoAgentEdit: ToolSpec<Record<string, never>> = {
   name: 'undo_agent_edit',
   title: 'FIRESight: undo your last change',
   description:
@@ -804,12 +851,19 @@ const undoAgentEdit: AgentTool<Record<string, never>> = {
   },
 };
 
+/** Adds what the tool returns. A tool without a schema is a mistake, caught when this module loads. */
+function withOutput(tool: ToolSpec): AgentTool {
+  const outputSchema = OUTPUT_SCHEMAS[tool.name];
+  if (!outputSchema) throw new Error(`No output schema for the tool ${tool.name}`);
+  return { ...tool, outputSchema };
+}
+
 /** Every in-page tool, sorted by name (the order `getTools()` reports them in). */
 export const AGENT_TOOLS: AgentTool[] = [
   getAppState, getGuide, openDemo, createPlan, openPlan,
   getPlan, getSchema, editPlan, runSimulation, tryScenario, rankLevers, solveTool, sweepTool, inspectLife, explainTax, lookupCostOfLiving,
-  showView, getResults, listCharts, getChartData,
+  showView, getResults, oddsTool, listCharts, getChartData,
   listScenarios, setScenarioEnabled, removeScenario, undoAgentEdit,
-].sort((a, b) => (a.name < b.name ? -1 : 1));
+].map(withOutput).sort((a, b) => (a.name < b.name ? -1 : 1));
 
 export const AGENT_TOOL_NAMES = AGENT_TOOLS.map((t) => t.name);

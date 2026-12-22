@@ -90,15 +90,15 @@ Never describe a change as made until the tool result says it was applied. If th
 
     schema: `${SCHEMA_MAP}
 
-This map names every field but not every default or rule. Look up a type with ${v.getSchema} before writing a patch that uses it.`,
+This map names the main fields, not every one, and not every default or rule. Look up a type with ${v.getSchema} before writing a patch that uses it.`,
 
     limits: `What the model simplifies. Name these when they bear on an answer, not otherwise.
 - Returns come from the chosen market model (by default, resampled blocks of history). The simulation does not condition on today's valuations, and its intervals do not include doubt about the model itself.
 - Taxes follow current US federal and state law as legislated, indexed forward. The alternative minimum tax is computed only for plans with private-company equity (and no state AMT); no education, child-care, saver's, earned-income or foreign tax credits; gains on ordinary taxable accounts are treated as long-term at average cost (private-company shares are tracked in lots with their holding periods). Outside the US, tax is one flat effective rate.
 - Social Security covers a person's own benefit and the survivor benefit, not spousal, child or divorced-spouse benefits, and by default is estimated from today's wage and a typical career rather than the actual earnings record.
-- Health costs before Medicare use employer or ACA pricing with today's subsidy schedule held fixed; long-term care is one episode per life, with no Medicaid and no long-term care insurance.
+- Health costs before Medicare use employer or ACA pricing with today's subsidy schedule held fixed; long-term care is one episode per life, paid by the household unless the plan has Medicaid (healthcare.medicaid) or a long-term-care policy (ltc_insurance).
 - Private-company equity follows one drawn fate per life (fails, acquired, goes public), with the stage's odds unless the user gave their own. No cap table, exercise financing, early exercise or $100,000 ISO limit.
-- Households follow the plan's rules exactly (the spending rule, the withdrawal order). Real people adapt, so depletion in the model usually means "would have had to cut", not ruin.
+- Households follow the plan's rules exactly (the spending rule, the withdrawal order). Real people adapt, so depletion in the model usually means "would have had to cut", not ruin. Optional settings, off by default, add some of what people do (the schema map lists them).
 - Tools that simulate many variants at once run fewer lives per variant. Treat their results as a map, and confirm anything the user will act on with a paired comparison (${v.compare}).`,
   };
 }

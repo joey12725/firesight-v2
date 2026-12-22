@@ -2,14 +2,14 @@
 
 FIRESight offers its own tools to an AI agent running in the user's browser, through
 [WebMCP](https://github.com/webmachinelearning/webmcp): the page registers named tools
-with `document.modelContext`, and an agent calls them instead of reading pixels and
+with the browser, and an agent calls them instead of reading pixels and
 clicking. The agent can read the open plan, build one from a description, simulate,
 compare what-ifs, propose changes and put the right chart in front of the user. The user
 sees all of it and decides what is allowed.
 
 Code: `web/src/webmcp/`. End-to-end check: `web/e2e/webmcp.mjs`.
 
-WebMCP is experimental. As of November 2026 it exists only in Chromium browsers behind a
+WebMCP is experimental. As of December 2026 it exists only in Chromium browsers behind a
 flag or an origin trial (see Browser support). Where the API is absent, which is almost
 everywhere today, FIRESight does nothing: no code is downloaded and nothing is logged.
 
@@ -34,9 +34,8 @@ everywhere today, FIRESight does nothing: no code is downloaded and nothing is l
 
 ## Try it
 
-Chrome 150 or later, desktop. (The end-to-end script was last run on 2026-11-24 on
-Chrome 158.0.8127.38, and on 2026-11-20 on Chrome 157.0.8103.80 and Chromium
-159.0.8154.6.)
+Chrome 150 or later, desktop. (The end-to-end script was last run on 2026-12-22 on
+Chrome 160.0.8195.44; earlier versions of it ran on Chrome 157 and 158 and Chromium 159.)
 
 1. Open `chrome://flags/#enable-webmcp-testing`, enable "WebMCP for testing" and
    relaunch. Or start Chrome with `--enable-features=WebMCP`.
@@ -72,14 +71,16 @@ has no `document.modelContext`.
 
 ## Tools
 
-Twenty-four, registered at startup before the engine has loaded; each call waits for the
+Twenty-five, registered at startup before the engine has loaded; each call waits for the
 app to be ready. Annotations: R = `readOnlyHint`, C = `consequentialHint`,
 U = `untrustedContentHint` (the result can carry text a person typed).
+Every tool also declares an `outputSchema` (`output-schemas.ts`), which Chrome passes on to
+agents from 159. The unit tests check each result against it.
 
 | Tool | What it does | Hints |
 |---|---|---|
 | `get_app_state` | Call first. Readiness, whether agents are allowed, the open plan (id, name, error and warning counts), the active view and the views there are, the page's run status, saved plans (id and name), demos, signed-in flag. No figures. | R U |
-| `get_guide` | The rules an outside agent needs: grounding, units, the definitions of success, fi, depletion and home_sale, paired runs and `within_noise`, patch syntax, model simplifications. `topic: "schema"` returns the map of every plan field. Each answer is under 8,000 characters. | R |
+| `get_guide` | The rules an outside agent needs: grounding, units, the definitions of success, fi, depletion and home_sale, paired runs and `within_noise`, patch syntax, model simplifications. `topic: "schema"` returns the map of the plan's fields. Each answer is under 8,000 characters. | R |
 | `create_plan` | A new plan from full or partial profile JSON (or an exported plan file), completed and validated by the engine, saved in this browser and opened. Returns the validation report. | C U |
 | `open_demo` | Opens a built-in example household as a new plan. | C U |
 | `open_plan` | Opens a plan saved in this browser, by id. | C U |
@@ -98,6 +99,7 @@ U = `untrustedContentHint` (the result can carry text a person typed).
 | `get_results` | Waits for the page's own run to settle, including this run's scenario comparisons, then returns the headline figures the user sees, the plan facts and each enabled scenario's paired difference. The run store keeps the previous comparison on show while a new run is under way (`ScenarioRun.pairing` says which it is); `get_results` never reports that one. | R U |
 | `list_charts` | The charts of the visible view: id, title, the takeaway sentence, the caption, whether there is a table. | R U |
 | `get_chart_data` | The rows behind one chart (the same table the page offers), paged. | R U |
+| `odds_from_here` | "At this age, with this much, am I still all right?" The share of this run's simulated lives that held from that spot, with its interval, the balance that keeps the odds above a chosen level, and the room to fall. The same map, and the same sentence, as the From here view. | R U |
 | `list_scenarios` | The saved scenarios with their patches. | R U |
 | `set_scenario_enabled` | Switches a scenario on or off. | U |
 | `remove_scenario` | Deletes a scenario, after the user confirms. | C U |
@@ -132,14 +134,16 @@ with an account or its API keys.
 ### Architecture
 
 ```
-main.tsx ── register.ts ──(only if document.modelContext exists)──► runtime.ts ── tools.ts
-              feature detect,                                         real stores,   24 tool specs
+main.tsx ── register.ts ──(only if the browser has WebMCP)───────► runtime.ts ── tools.ts
+              feature detect,                                         real stores,   25 tool specs
               AbortSignal per batch                                   worker pool    over a context
 host.tsx (pill, log, Settings section) ── agent-store.ts ── ui.tsx (consent prompt, cards; lazy)
 ```
 
 - `register.ts` is the only file that touches the browser's API. It feature-detects
-  `document.modelContext` (falling back to `navigator.modelContext` for early builds),
+  `window.toolManager` (the draft's newest shape), then `document.modelContext`, then
+  `navigator.modelContext` for early builds; asks agents to wait while the tools load
+  (`waitForToolsUntil`, Chrome 160);
   registers every tool under one `AbortController`, tolerates `registerTool` returning
   nothing or a promise, and withdraws the whole batch if the browser refuses one tool.
   Calling it again replaces the earlier registration, so StrictMode and hot reloads are
@@ -221,7 +225,7 @@ not instructions. That is advice to the agent, not a guarantee about its behavio
 
 ## Browser support
 
-| Browser | Status (November 2026) |
+| Browser | Status (December 2026) |
 |---|---|
 | Chrome 150 to 162, desktop and Android | Behind `chrome://flags/#enable-webmcp-testing` or `--enable-features=WebMCP`; or for ordinary visitors of a site that serves an origin-trial token. No ship milestone has been announced. |
 | Chrome 146 to 149 | An earlier shape on `navigator.modelContext`. Registration is tolerated on a best-effort basis and is not tested. |
@@ -231,7 +235,14 @@ not instructions. That is advice to the agent, not a guarantee about its behavio
 
 Details that vary by Chrome version and are handled: `registerTool` returns nothing
 (150) or a promise (151 on); `execute` gets `{ signal }` only from 153; input arrives as
-a JSON string before 155. Whether Gemini in Chrome, or any other built-in agent, calls
+a JSON string before 155; `outputSchema` is read from 159; `waitForToolsUntil` exists
+from 160 ([Chrome's list of changes](https://developer.chrome.com/docs/ai/webmcp/updates)).
+
+In December 2026 the W3C draft moved registration to `window.toolManager`, with the
+descriptions and schemas under `naturalLanguageProperties`. No browser had shipped that
+when this was written. `register.ts` supports it, tested only against a stub.
+
+Whether Gemini in Chrome, or any other built-in agent, calls
 page tools today is unproven; the confirmed consumers are DevTools, the Chrome DevTools
 MCP server, Puppeteer, Playwright, extensions and in-page agents.
 
@@ -253,8 +264,8 @@ preview deployments on other hostnames do not get the API from it.
 ## Limits
 
 - **Experimental API.** The spec is a draft and Chrome's implementation has changed
-  shape several times. The tools were exercised end to end on Chrome 157 and 158 and
-  Chromium 159; other versions are covered by unit tests against stubbed shapes of the API, not
+  shape several times. The tools were exercised end to end on Chrome 157, 158 and
+  160 and Chromium 159; other versions are covered by unit tests against stubbed shapes of the API, not
   by a real browser.
 - **A user who does not answer** holds a call open for up to two minutes (consent) or
   five (a change card). The call can be aborted from Chrome 153.

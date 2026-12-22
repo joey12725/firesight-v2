@@ -22,7 +22,7 @@ export const HOSTED_VOCABULARY: GuideVocabulary = {
 };
 
 /** The results views of the website, for `?view=` on a plan link (web/src/views/registry.ts). */
-export const SITE_VIEWS = ['overview', 'outcomes', 'cash-flow', 'equity', 'what-matters', 'scenarios', 'life-stories', 'assumptions'] as const;
+export const SITE_VIEWS = ['overview', 'outcomes', 'from-here', 'cash-flow', 'equity', 'what-matters', 'scenarios', 'life-stories', 'assumptions'] as const;
 export type SiteView = (typeof SITE_VIEWS)[number];
 
 /** What is particular to this server, appended to every guide answer. */

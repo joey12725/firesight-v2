@@ -319,7 +319,7 @@ const getGuide = tool({
   name: 'get_guide',
   title: 'How to work with a FIRESight plan',
   description:
-    'The rules for working with FIRESight correctly. Read it once before stating any figure or changing a plan. Without a topic it returns the essentials: where figures may come from, how to read results (units, the definitions of success, fi, depletion and home_sale, intervals, paired comparisons and within_noise), the patch syntax for changing a plan, and what the model leaves out. Topic "schema" returns the map of every field in a plan, needed before building a plan from a description. The other topics (start, results, patches, limits) return one part of the essentials. Static text: it reads nothing from any plan.',
+    'The rules for working with FIRESight correctly. Read it once before stating any figure or changing a plan. Without a topic it returns the essentials: where figures may come from, how to read results (units, the definitions of success, fi, depletion and home_sale, intervals, paired comparisons and within_noise), the patch syntax for changing a plan, and what the model leaves out. Topic "schema" returns the map of the fields in a plan, needed before building a plan from a description. The other topics (start, results, patches, limits) return one part of the essentials. Static text: it reads nothing from any plan.',
   input: z.strictObject({ topic: z.enum(GUIDE_TOPICS).optional().describe('One part of the guide. Omit for the essentials (everything but the schema map).') }),
   annotations: READ,
   scope: () => null,
@@ -332,7 +332,7 @@ const getPlanSchema = tool({
   name: 'get_plan_schema',
   title: 'Look up the plan schema',
   description:
-    'The format of a FIRESight plan (its "profile"). Without a section it returns the map of the whole schema: every top-level field and every type, in a compact notation, with the list of type names. With a section it returns that type\'s exact field names, types, allowed values, defaults and documentation: look a type up before writing it for the first time rather than guessing. "Profile" lists the top-level fields. Set with_nested to also get the types the section embeds (for example Income with IncomeKind, WageGrowth and EmployerPlan). Static: it reads nothing from any plan.',
+    'The format of a FIRESight plan (its "profile"). Without a section it returns the map of the schema: every top-level field and the main types, in a compact notation, with the list of type names. With a section it returns that type\'s exact field names, types, allowed values, defaults and documentation: look a type up before writing it for the first time rather than guessing. "Profile" lists the top-level fields. Set with_nested to also get the types the section embeds (for example Income with IncomeKind, WageGrowth and EmployerPlan). Static: it reads nothing from any plan.',
   input: z.strictObject({
     section: (SECTION_NAMES.length > 0 ? z.enum(SECTION_NAMES as [string, ...string[]]) : z.string().min(1).max(60)).optional().describe('A schema type name, for example Person, Income, BudgetItem, RetirementTrigger. Omit for the map of the whole schema.'),
     with_nested: z.boolean().optional().describe('Include the types the section refers to, one level deep. Default false.'),
@@ -347,7 +347,7 @@ const getPlanSchema = tool({
           map: SCHEMA_MAP,
           types: ['Profile', ...typeNames(root)],
           smallest_valid_profile: { household: { people: [{ id: 'you', birth: '1990-01' }] } },
-          note: 'The map names every field but not every default or rule. Call this again with a section for exact fields and allowed values. validate_plan checks a draft profile without saving it.',
+          note: 'The map names the main fields, not every one, and not every default or rule. Call this again with a section for exact fields and allowed values. validate_plan checks a draft profile without saving it.',
         },
       };
     }
