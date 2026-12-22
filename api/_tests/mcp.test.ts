@@ -3,7 +3,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { digest, normalise, simulate } from '../_lib/engine.js';
 import { FAILED_ATTEMPTS_PER_MINUTE } from '../_lib/mcp/gate.js';
 import { SERVER_INSTRUCTIONS } from '../_lib/mcp/guide.js';
@@ -193,7 +193,8 @@ describe('what the server says about itself', () => {
       // session-less connection and is told there is no stream to open.
       expect(modern.exchanges[0]).toEqual({ method: 'POST', rpc: 'server/discover', status: 200 });
       expect(auto.exchanges[0]).toEqual({ method: 'POST', rpc: 'server/discover', status: 200 });
-      expect(legacy.exchanges.map((e) => `${e.method} ${e.rpc ?? ''} ${e.status}`.replace('  ', ' '))).toEqual(['POST initialize 200', 'POST notifications/initialized 202', 'GET 405']);
+      // The client asks for the stream in the background, after `connect` has resolved.
+      await vi.waitFor(() => expect(legacy.exchanges.map((e) => `${e.method} ${e.rpc ?? ''} ${e.status}`.replace('  ', ' '))).toEqual(['POST initialize 200', 'POST notifications/initialized 202', 'GET 405']), { timeout: 5_000 });
 
       const tools = (await modern.client.listTools()).tools;
       expect(tools.map((tool) => tool.name)).toEqual(['get_guide', 'get_plan_schema', 'validate_plan', 'list_plans', 'get_plan', 'create_plan', 'update_plan', 'run_simulation', 'compare_scenario']);
