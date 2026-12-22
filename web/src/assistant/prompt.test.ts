@@ -124,7 +124,7 @@ describe('system prompt', () => {
       collect(node.items);
     };
     for (const def of Object.values(root.$defs ?? {})) collect(def);
-    const map = SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('Profile (top level)'), SYSTEM_PROMPT.indexOf('This map names every field'));
+    const map = SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('Profile (top level)'), SYSTEM_PROMPT.indexOf('This map names the main fields'));
     // Every snake_case word in the map is a real field, variant or enum value.
     const words = [...new Set(map.match(/\b[a-z]+(?:_[a-z0-9]+)+\b/g) ?? [])];
     expect(words.length).toBeGreaterThan(110);

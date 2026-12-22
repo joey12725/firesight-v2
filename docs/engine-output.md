@@ -282,6 +282,8 @@ Summary {
   spending:   SpendingDelivery,
   quantiles:  [ { series, levels[9], values[level][year] } ]         // one per HistSeries (6)
   density:    [ { series, edges[], starts[year], counts[year][], zeros[year] } ]
+  standing:   { edges[], working: Ground, retired: Ground },               // added
+              // Ground = { starts[year], lives[year][], held[year][], ran_out[year] }
   status:     { statuses[6], shares[status][year] },
   survival:   { household[year], people[person][year] },
   composition:[ { series, kind, values[year] } ]                     // all 46 YearSeries
@@ -340,6 +342,16 @@ doubling of value (`$128` cells inside `$1,024`). Cell `k` of year `y` spans
 `edges` is shared by all years of the series and trimmed to the occupied range.
 Paths at exactly zero are in `zeros[y]`, not in a cell. Divide by `axis.alive[y]` for
 a share.
+
+**`standing`** (added): the odds given an age, a balance and whether work had stopped.
+Each living path is counted once a year, at its year-end investable assets, in `working`
+or `retired`. Cell `k` of year `y` spans `edges[starts[y] + k] .. edges[starts[y] + k + 1]`
+(each doubling split into four equal dollar steps; the first possible cell is everything under $1,024) and holds
+`lives[y][k]` paths, of which `held[y][k]` ended as a `success` over the whole life. Paths
+with a year already ended `depleted` are in `ran_out[y]` instead, whatever their balance
+now. Per year, `lives` and `ran_out` of both grounds add up to `axis.alive[y]`. `edges` is
+shared and trimmed to the occupied range. These are conditional shares, not effects: lives
+at one balance also differ in markets, health and home.
 
 **`status`**: `shares[s][y]` is the share of **all** paths in `statuses[s]`; the six
 rows sum to 1 in every year.
@@ -674,11 +686,11 @@ optimistic odds), `equity_exercise` (only at a sale or IPO against vested option
 now), `equity_tender` (sell nothing against the maximum) and `equity_sell_down` (keep
 the shares against sell when the lockup ends), each present only when it would change
 something. Every function returning a document returns a JSON string.
-`Accumulator::VERSION` is 7 (7 appends the 37th scalar, `medicaid_age`, and after it
+`Accumulator::VERSION` is 8 (8 adds the standing counts; 7 appends the 37th scalar, `medicaid_age`, and after it
 six scalars and three series for private-company equity; 5 added nine scalars, a
 sixth histogram series and the per-year shortfall sums); bytes from an older build do
 not decode: `Merger.add`, `mergeChunks`, `summarize`, `digest` and `compare` throw
-"version 6 is not supported (expected 7)", so chunks cached by an older build must be
+"version 7 is not supported (expected 8)", so chunks cached by an older build must be
 discarded, not merged.
 
 ## Sizes and timings
@@ -688,11 +700,11 @@ Measured natively on one Apple M-series core, 60-year horizon, synthetic lives.
 | Item | Result |
 |---|---|
 | `record_year` | about 21 ns |
-| 500-path chunk, serialised | 152 KB (201 KB for the first chunk, which carries the 96 sample paths); 84 KB of it is the scalar table (168 bytes per path) |
+| 500-path chunk, serialised | 158 KB (207 KB for the first chunk, which carries the 96 sample paths); 84 KB of it is the scalar table (168 bytes per path) |
 | 500-path chunk: encode / decode / merge | 0.8 ms / 0.4 ms / 0.2 ms |
 | 100,000-path accumulator, serialised | about 17.4 MB: histograms 0.2 MB, scalars 17.2 MB (43 x 4 bytes x paths, 172 bytes per path) |
 | `Summary::from_accumulator`, 100,000 paths | about 51 ms |
-| `Summary` JSON, 100,000 paths | 554 KB |
+| `Summary` JSON, 100,000 paths | 583 KB |
 | `SummaryDigest` JSON | about 1.7 KB (about 2.2 KB with private-company equity) |
 | `PathTrace` JSON, 60 years, 30 active series | about 180 KB |
 

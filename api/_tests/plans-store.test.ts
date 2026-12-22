@@ -127,6 +127,8 @@ describe('create, read, update, delete', () => {
     const user = await newUser();
     const first = await plans.createPlan(user, samplePlan('First'), 'web');
     const second = await plans.createPlan(user, samplePlan('Second'), 'apikey:Claude Code');
+    // The embedded database's clock ticks in milliseconds, and a tie is ordered by id.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await plans.updatePlan(user, first.id, samplePlan('First', 130_000), 1, 'web');
     const list = await plans.listPlans(user);
     expect(list.map((p) => p.name)).toEqual(['First', 'Second']);

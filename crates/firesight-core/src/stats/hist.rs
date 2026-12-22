@@ -219,18 +219,18 @@ fn for_each_run(block: &[u32], mut f: impl FnMut(usize, usize)) {
     }
 }
 
-/// Packs dense histograms (`blocks` consecutive blocks of [`HIST_BINS`] counts) into
+/// Packs dense counts (consecutive blocks of `size`: [`HIST_BINS`] for a histogram) into
 /// bytes. Per block: the number of runs, then for each run the gap since the previous
 /// run's end, its length and its counts, all LEB128 varints. An empty block is one
 /// byte; a block costs roughly one or two bytes per occupied bin. The encoding is a
 /// pure function of the counts, so equal histograms give equal bytes.
-pub(crate) fn pack(hist: &[u32]) -> Vec<u8> {
-    debug_assert_eq!(hist.len() % HIST_BINS, 0);
+pub(crate) fn pack(hist: &[u32], size: usize) -> Vec<u8> {
+    debug_assert_eq!(hist.len() % size, 0);
     let mut out = Vec::with_capacity(hist.len() / 32);
     // The runs of the block being packed: found in one scan of the block, then
     // written after their count.
     let mut runs: Vec<(usize, usize)> = Vec::with_capacity(64);
-    for block in hist.chunks_exact(HIST_BINS) {
+    for block in hist.chunks_exact(size) {
         runs.clear();
         for_each_run(block, |start, end| runs.push((start, end)));
         put_varint(runs.len() as u64, &mut out);
@@ -247,12 +247,17 @@ pub(crate) fn pack(hist: &[u32]) -> Vec<u8> {
     out
 }
 
-/// Walks packed bytes for `hist.len() / HIST_BINS` blocks, calling `f(slot, count)`
+/// Walks packed bytes for `hist.len() / size` blocks, calling `f(slot, count)`
 /// for every packed count. `None` (after possibly some calls) if the bytes are
 /// malformed.
-fn for_each_packed(bytes: &[u8], hist: &mut [u32], mut f: impl FnMut(&mut u32, u32)) -> Option<()> {
+fn for_each_packed(
+    bytes: &[u8],
+    hist: &mut [u32],
+    size: usize,
+    mut f: impl FnMut(&mut u32, u32),
+) -> Option<()> {
     let mut pos = 0;
-    for block in hist.chunks_exact_mut(HIST_BINS) {
+    for block in hist.chunks_exact_mut(size) {
         let runs = get_varint(bytes, &mut pos)?;
         let mut at = 0usize;
         for _ in 0..runs {
@@ -260,7 +265,7 @@ fn for_each_packed(bytes: &[u8], hist: &mut [u32], mut f: impl FnMut(&mut u32, u
             let len = usize::try_from(get_varint(bytes, &mut pos)?).ok()?;
             let start = at.checked_add(skip)?;
             let end = start.checked_add(len)?;
-            if len == 0 || end > HIST_BINS {
+            if len == 0 || end > size {
                 return None;
             }
             for slot in &mut block[start..end] {
@@ -272,10 +277,10 @@ fn for_each_packed(bytes: &[u8], hist: &mut [u32], mut f: impl FnMut(&mut u32, u
     (pos == bytes.len()).then_some(())
 }
 
-/// Inverse of [`pack`] for `blocks` blocks. `None` if the bytes are malformed.
-pub(crate) fn unpack(bytes: &[u8], blocks: usize) -> Option<Vec<u32>> {
-    let mut hist = vec![0u32; blocks * HIST_BINS];
-    for_each_packed(bytes, &mut hist, |slot, c| *slot = c)?;
+/// Inverse of [`pack`] for `blocks` blocks of `size`. `None` if the bytes are malformed.
+pub(crate) fn unpack(bytes: &[u8], blocks: usize, size: usize) -> Option<Vec<u32>> {
+    let mut hist = vec![0u32; blocks * size];
+    for_each_packed(bytes, &mut hist, size, |slot, c| *slot = c)?;
     Some(hist)
 }
 
@@ -287,7 +292,7 @@ pub(crate) fn add_packed(bytes: &[u8], hist: &mut [u32]) -> bool {
     if !packed_is_valid(bytes, hist.len() / HIST_BINS) {
         return false;
     }
-    for_each_packed(bytes, hist, |slot, c| *slot += c).is_some()
+    for_each_packed(bytes, hist, HIST_BINS, |slot, c| *slot += c).is_some()
 }
 
 /// True if `bytes` is a well-formed packing of `blocks` blocks.
@@ -534,8 +539,11 @@ mod tests {
         hist[5 * HIST_BINS + ZERO_BIN] = u32::MAX;
         hist[5 * HIST_BINS + ZERO_BIN + 1] = 70_000;
 
-        let bytes = pack(&hist);
-        assert_eq!(unpack(&bytes, blocks).as_deref(), Some(&hist[..]));
+        let bytes = pack(&hist, HIST_BINS);
+        assert_eq!(
+            unpack(&bytes, blocks, HIST_BINS).as_deref(),
+            Some(&hist[..])
+        );
         // Empty block: one byte. Single bin: runs, skip, len, count.
         assert_eq!(bytes[0], 0);
         assert_eq!(&bytes[1..5], &[1, 17, 1, 1]);
@@ -543,15 +551,18 @@ mod tests {
         assert!(bytes.len() < 3 * occupied, "{} bytes", bytes.len());
 
         // Malformed input is rejected, never a panic.
-        assert!(unpack(&bytes[..bytes.len() - 1], blocks).is_none());
-        assert!(unpack(&bytes, blocks + 1).is_none());
-        assert!(unpack(&bytes, blocks - 1).is_none());
-        assert!(unpack(&[1, 0, 0], 1).is_none(), "zero-length run");
+        assert!(unpack(&bytes[..bytes.len() - 1], blocks, HIST_BINS).is_none());
+        assert!(unpack(&bytes, blocks + 1, HIST_BINS).is_none());
+        assert!(unpack(&bytes, blocks - 1, HIST_BINS).is_none());
         assert!(
-            unpack(&[1, 0xff, 0x7f, 1, 1], 1).is_none(),
+            unpack(&[1, 0, 0], 1, HIST_BINS).is_none(),
+            "zero-length run"
+        );
+        assert!(
+            unpack(&[1, 0xff, 0x7f, 1, 1], 1, HIST_BINS).is_none(),
             "run past the end"
         );
-        assert!(unpack(&[], 0).is_some());
+        assert!(unpack(&[], 0, HIST_BINS).is_some());
     }
 
     #[test]

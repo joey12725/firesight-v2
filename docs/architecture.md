@@ -857,8 +857,8 @@ same patch format. None of them is needed to use the app.
 * **In-app assistant** (`web/src/assistant`, [assistant.md](assistant.md)): twelve tools
   over an injected context. Their definitions are fingerprinted and checked by
   `api/chat.ts`; do not change them casually.
-* **In-page WebMCP** (`web/src/webmcp`, [webmcp.md](webmcp.md)): 24 tools registered with
-  the browser where it offers `document.modelContext`. Twelve reuse the assistant's
+* **In-page WebMCP** (`web/src/webmcp`, [webmcp.md](webmcp.md)): 25 tools registered with
+  the browser where it offers WebMCP. Twelve reuse the assistant's
   executors. `register.ts` is the only file that touches the browser API, and the rest
   is a separate chunk fetched only when the API exists. Consent, change cards and the
   activity log are the page's own.

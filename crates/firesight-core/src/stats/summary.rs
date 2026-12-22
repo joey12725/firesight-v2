@@ -8,7 +8,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::accumulator::{Accumulator, SamplePath};
+use super::accumulator::{standing_edge, Accumulator, SamplePath, STANDING_BALANCES};
 use super::hist::{self, mag_edge, MAG_BINS, ZERO_BIN};
 use super::num::{
     censored_quantile, moments, nan, nan_vec, nan_vec2, quantile_sorted, round_dp, sorted_finite,
@@ -270,6 +270,35 @@ pub struct DensityGrid {
     pub zeros: Vec<u32>,
 }
 
+/// Where lives stood at each year end and how many of them went on to hold: the odds
+/// given an age, a balance and whether work had stopped. Balances are investable
+/// assets, the `investable` series.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Standing {
+    /// Ascending edges in dollars of the balance cells, covering every occupied one:
+    /// four cells per doubling, and one for everything under $1,024.
+    pub edges: Vec<f64>,
+    /// Lives still working at the year end.
+    pub working: StandingGround,
+    /// Lives that had stopped work by the year end.
+    pub retired: StandingGround,
+}
+
+/// One half of [`Standing`]. Cell `k` of year `y` covers `edges[starts[y] + k] ..
+/// edges[starts[y] + k + 1]`. Per year, `lives` and `ran_out` of both grounds add up to
+/// `axis.alive`.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct StandingGround {
+    /// Index into `edges` of each year's first cell.
+    pub starts: Vec<u32>,
+    /// Paths standing in each cell of the year's occupied range.
+    pub lives: Vec<Vec<u32>>,
+    /// Those of `lives` that ended as a success, over the whole life.
+    pub held: Vec<Vec<u32>>,
+    /// Paths that had already run out of money by that year end. They are in no cell.
+    pub ran_out: Vec<u32>,
+}
+
 /// Share of all paths in each status by year (the "rich, broke or dead" stack).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct StatusStack {
@@ -510,6 +539,9 @@ pub struct Summary {
     pub quantiles: Vec<QuantileCurves>,
     /// Density grid for each histogrammed series.
     pub density: Vec<DensityGrid>,
+    /// Where lives stood each year and how many of them held.
+    #[serde(default)]
+    pub standing: Standing,
     /// Status stack by year.
     pub status: StatusStack,
     /// Survival by year.
@@ -794,6 +826,7 @@ impl Summary {
                 .iter()
                 .map(|s| density_grid(acc, *s))
                 .collect(),
+            standing: standing(acc),
             status: status_stack(acc, &axis, n),
             survival: survival(&table, &axis, ctx, n),
             composition: composition(acc, &axis),
@@ -1094,6 +1127,46 @@ fn density_grid(acc: &Accumulator, series: HistSeries) -> DensityGrid {
             })
             .collect(),
         zeros,
+    }
+}
+
+fn standing(acc: &Accumulator) -> Standing {
+    let years = acc.years as usize;
+    // The occupied cell range of a year, as (first, last).
+    let range = |y: usize, retired: bool| {
+        let cells = &acc.standing(y, retired)[..STANDING_BALANCES * 2];
+        let first = cells.iter().position(|c| *c != 0)? / 2;
+        let last = cells.iter().rposition(|c| *c != 0)? / 2;
+        Some((first, last))
+    };
+    let all = || (0..years).flat_map(|y| [range(y, false), range(y, true)]);
+    let lo = all().flatten().map(|r| r.0).min();
+    let hi = all().flatten().map(|r| r.1).max();
+    let edges = match (lo, hi) {
+        (Some(lo), Some(hi)) => (lo..=hi + 1).map(standing_edge).collect(),
+        _ => Vec::new(),
+    };
+    let ground = |retired: bool| {
+        let mut g = StandingGround::default();
+        for y in 0..years {
+            let counts = acc.standing(y, retired);
+            let out = &counts[STANDING_BALANCES * 2..];
+            g.ran_out.push(out[0] + out[1]);
+            let (first, cells) = match range(y, retired) {
+                Some((a, b)) => (a - lo.unwrap_or(a), &counts[a * 2..(b + 1) * 2]),
+                None => (0, &counts[..0]),
+            };
+            g.starts.push(first as u32);
+            g.lives
+                .push(cells.chunks_exact(2).map(|c| c[0] + c[1]).collect());
+            g.held.push(cells.chunks_exact(2).map(|c| c[1]).collect());
+        }
+        g
+    };
+    Standing {
+        edges,
+        working: ground(false),
+        retired: ground(true),
     }
 }
 
@@ -2223,6 +2296,27 @@ mod tests {
         assert_eq!(s.depletion.cumulative, [0.0, 0.0, 0.1]);
         assert!((s.fi.lo[2] - 0.3127).abs() < 1e-3 && (s.fi.hi[2] - 0.8318).abs() < 1e-3);
 
+        // Standing: every living path is in one ground; the five that hold ($500k to
+        // $900k) are still counted as held in the years before they stop.
+        let st = &s.standing;
+        let total = |rows: &[Vec<u32>], y: usize| rows[y].iter().sum::<u32>();
+        for y in 0..3 {
+            let lives = total(&st.working.lives, y) + total(&st.retired.lives, y);
+            let out = st.working.ran_out[y] + st.retired.ran_out[y];
+            assert_eq!(u64::from(lives + out), s.axis.alive[y]);
+            for g in [&st.working, &st.retired] {
+                assert_eq!(g.lives[y].len(), g.held[y].len());
+                assert!(g.starts[y] as usize + g.lives[y].len() < st.edges.len());
+            }
+            assert_eq!(total(&st.working.held, y) + total(&st.retired.held, y), 5);
+        }
+        // Retired by the end of year 0: 40.5 and 40.9, both of which hold.
+        assert_eq!(total(&st.retired.lives, 0), 2);
+        assert_eq!(total(&st.retired.held, 0), 2);
+        assert_eq!(st.retired.ran_out, [0, 0, 1]);
+        let top = *st.edges.last().unwrap();
+        assert!(top > 900_000.0 && top < 1_100_000.0, "{top}");
+
         // Status stack: rows sum to one, dead derived.
         let row = |st: Status| &s.status.shares[st.index()];
         assert_eq!(row(Status::Dead), &[0.0, 0.1, 0.2]);
@@ -2886,7 +2980,7 @@ mod tests {
         let kit = Synthetic::default();
         let acc = run(&kit, 100_000);
         let bytes = acc.to_bytes();
-        let packed_hist = hist::pack(&acc.hist).len();
+        let packed_hist = hist::pack(&acc.hist, hist::HIST_BINS).len();
         println!(
             "100k paths: accumulator {} bytes (histograms {}, scalars {})",
             bytes.len(),

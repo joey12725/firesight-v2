@@ -16,6 +16,7 @@ export interface ViewDefinition {
 export const VIEWS: ViewDefinition[] = [
   { id: 'overview', label: 'Overview', Component: lazy(() => import('./overview')) },
   { id: 'outcomes', label: 'Outcomes', Component: lazy(() => import('./outcomes')) },
+  { id: 'from-here', label: 'From here', Component: lazy(() => import('./from-here')) },
   { id: 'cash-flow', label: 'Cash flow', Component: lazy(() => import('./cash-flow')) },
   // The same test as the Overview's card, so the card never links to a tab that is not there.
   { id: 'equity', label: 'Equity', when: hasEquity, Component: lazy(() => import('./equity')) },

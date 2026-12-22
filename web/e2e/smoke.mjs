@@ -38,7 +38,7 @@ try {
 
   await page.getByRole('heading', { name: /When can work become optional/ }).waitFor();
   ok('app loads and wasm initialises (landing lists the demo households from the engine)');
-  expect((await page.getByTestId(/^demo-/).count()) === 4, 'expected four demo households');
+  expect((await page.getByTestId(/^demo-/).count()) === 5, 'expected five demo households');
   await page.screenshot({ path: `${shots}/01-landing-light.png` });
 
   await page.getByTestId('demo-dual-income-family').click();

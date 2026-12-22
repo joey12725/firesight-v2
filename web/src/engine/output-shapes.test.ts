@@ -54,6 +54,19 @@ describe('engine output matches the TypeScript types', () => {
           expect(d.starts).toHaveLength(years);
           for (let y = 0; y < years; y++) expect((d.starts[y] ?? 0) + (d.counts[y]?.length ?? 0)).toBeLessThan(d.edges.length + 1);
         }
+        const { edges, working, retired } = summary.standing;
+        for (let y = 0; y < years; y++) {
+          // Everyone alive stands somewhere: in a cell of one ground, or among those already out of money.
+          let standing = 0;
+          for (const g of [working, retired]) {
+            const lives = g.lives[y] ?? [];
+            expect(g.held[y]).toHaveLength(lives.length);
+            expect(lives.every((n, k) => (g.held[y]?.[k] ?? 0) <= n)).toBe(true);
+            expect((g.starts[y] ?? 0) + lives.length).toBeLessThan(edges.length);
+            standing += lives.reduce((a, b) => a + b, 0) + (g.ran_out[y] ?? 0);
+          }
+          expect(standing).toBe(summary.axis.alive[y]);
+        }
         for (let y = 0; y < years; y++) {
           const total = summary.status.shares.reduce((sum, row) => sum + (row[y] ?? 0), 0);
           expect(total).toBeCloseTo(1, 3);

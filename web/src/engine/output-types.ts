@@ -193,6 +193,25 @@ export interface DensityFan {
   zeros: number[];
 }
 
+/** One half of `Standing`. Cell k of year y spans edges[starts[y]+k] .. edges[starts[y]+k+1]. */
+export interface StandingGround {
+  starts: number[];
+  /** Paths standing in each cell at the year end. */
+  lives: number[][];
+  /** Those of `lives` that ended as a success, over the whole life. */
+  held: number[][];
+  /** Paths that had already run out of money by that year end. They are in no cell. */
+  ran_out: number[];
+}
+
+/** Where lives stood each year (investable assets, working or retired) and how many went on to hold. */
+export interface Standing {
+  /** Four cells per doubling; the first may be everything under $1,024. */
+  edges: number[];
+  working: StandingGround;
+  retired: StandingGround;
+}
+
 /** `shares[s][y]`: share of all paths in `statuses[s]`; the rows sum to 1 each year. */
 export interface StatusShares {
   statuses: Status[];
@@ -296,6 +315,7 @@ export interface Summary {
   spending: SpendingDelivery;
   quantiles: QuantileCurves[];
   density: DensityFan[];
+  standing: Standing;
   status: StatusShares;
   survival: Survival;
   composition: CompositionSeries[];

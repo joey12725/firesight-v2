@@ -47,7 +47,8 @@ function watch(page, tag) {
 const listTools = (page) =>
   page.evaluate(async () => {
     const tools = await document.modelContext.getTools();
-    return tools.filter((t) => t.window === undefined || t.window === null || t.window === window).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: typeof t.inputSchema === 'string' ? JSON.parse(t.inputSchema) : t.inputSchema, annotations: t.annotations ?? null }));
+    // `source` was `window` before Chrome 160.
+    return tools.filter((t) => (t.source ?? t.window ?? window) === window).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: typeof t.inputSchema === 'string' ? JSON.parse(t.inputSchema) : t.inputSchema, outputSchema: t.outputSchema ?? null, annotations: t.annotations ?? null }));
   });
 
 /**
@@ -64,10 +65,12 @@ async function begin(page, name, input = {}, { abortable = false } = {}) {
       if (!tool) throw new Error(`no tool named ${name}`);
       const controller = abortable ? new AbortController() : null;
       const options = controller ? { signal: controller.signal } : undefined;
+      // The draft moved this to `tool.execute()` in December 2026.
+      const execute = (value) => (typeof document.modelContext.executeTool === 'function' ? document.modelContext.executeTool(tool, value, options) : tool.execute(value, options));
       const run = () =>
-        document.modelContext.executeTool(tool, input, options).catch((error) => {
+        execute(input).catch((error) => {
           // Chrome 149 to 154 took the input as a JSON string.
-          if (/Failed to parse input/.test(String(error?.message))) return document.modelContext.executeTool(tool, JSON.stringify(input), options);
+          if (/Failed to parse input/.test(String(error?.message))) return execute(JSON.stringify(input));
           throw error;
         });
       const entry = { controller, settled: null };
@@ -138,11 +141,14 @@ try {
     await waitForTools(page);
     const tools = await listTools(page);
     const names = tools.map((t) => t.name);
-    expect(names.length === 24 && JSON.stringify(names) === JSON.stringify([...names].sort()), `24 tools, sorted by name: ${names.join(', ')}`);
-    for (const required of ['get_app_state', 'get_guide', 'create_plan', 'edit_plan', 'get_results', 'show_view', 'list_charts', 'get_chart_data', 'run_simulation', 'try_scenario', 'undo_agent_edit']) expect(names.includes(required), `tool ${required} is registered`);
+    expect(names.length === 25 && JSON.stringify(names) === JSON.stringify([...names].sort()), `25 tools, sorted by name: ${names.join(', ')}`);
+    for (const required of ['get_app_state', 'get_guide', 'create_plan', 'edit_plan', 'get_results', 'show_view', 'list_charts', 'get_chart_data', 'run_simulation', 'try_scenario', 'odds_from_here', 'undo_agent_edit']) expect(names.includes(required), `tool ${required} is registered`);
     expect(!names.includes('show_chart') && !names.includes('propose_changes'), 'the assistant-only tools are not offered');
     const edit = tools.find((t) => t.name === 'edit_plan');
     expect(edit.description.length > 200 && edit.inputSchema?.properties?.ops && edit.inputSchema.required.includes('summary'), 'edit_plan carries its description and input schema');
+    if (Number(version.split('.')[0]) >= 159) {
+      expect(tools.every((t) => t.outputSchema?.properties?.ok?.type === 'boolean'), `every tool says what it returns: ${tools.filter((t) => !t.outputSchema).map((t) => t.name).join(', ')}`);
+    }
     if (edit.annotations) {
       expect(edit.annotations.readOnlyHint === false, 'edit_plan is not read-only');
       expect(tools.find((t) => t.name === 'get_results').annotations.readOnlyHint === true, 'get_results is read-only');
@@ -151,7 +157,7 @@ try {
 
     // ---- state, before the user has allowed anything ----
     const first = await good(page, 'get_app_state');
-    expect(first.ready === true && first.plan === null && first.agent_access.status === 'will_ask_user' && first.demos.length >= 3 && first.view.available.length === 7, `initial state: ${JSON.stringify(first).slice(0, 400)}`);
+    expect(first.ready === true && first.plan === null && first.agent_access.status === 'will_ask_user' && first.demos.length >= 3 && first.view.available.length === 9, `initial state: ${JSON.stringify(first).slice(0, 400)}`);
     const guide = await good(page, 'get_guide');
     expect(guide.guide.includes('must come from a tool result') && guide.guide.length < 8000, 'the guide carries the grounding rule');
     const person = await good(page, 'get_schema', { section: 'Person' });
@@ -281,6 +287,24 @@ try {
     await section.getByRole('button', { name: 'Show the chart' }).click();
     ok(`show_view puts Outcomes on screen; list_charts reads ${charts.charts.length} charts and get_chart_data the ${data.total_rows} rows behind "${tabular.title}"`);
 
+    // ---- From here: the tool and the view must say the same thing about the same spot ----
+    await good(page, 'show_view', { view: 'from-here' });
+    expect(new URL(page.url()).pathname === '/from-here', `show_view opens From here: ${page.url()}`);
+    await page.getByTestId('from-here-pin').waitFor();
+    const mapCharts = await good(page, 'list_charts', {}, 60_000);
+    expect(mapCharts.charts.some((c) => c.id === 'odds-from-here' && c.takeaway), `the map is listed with its takeaway: ${JSON.stringify(mapCharts).slice(0, 300)}`);
+    const stopped = page.getByRole('radio', { name: 'Stopped work' });
+    if ((await stopped.count()) > 0) await stopped.click();
+    for (const [label, value] of [['Age', '60'], ['Savings', '1.5m']]) {
+      const box = page.getByLabel(label, { exact: true });
+      await box.fill(value);
+      await box.press('Enter');
+    }
+    const odds = await good(page, 'odds_from_here', { age: 60, savings: 1_500_000 });
+    const said = (await page.locator('[data-chart-card="odds-from-here"] [data-chart-takeaway]').innerText()).replace(/\s+/g, ' ').trim();
+    expect(odds.held.lo <= odds.held.p && odds.held.p <= odds.held.hi && odds.summary.replace(/\s+/g, ' ').trim() === said, `odds_from_here says what the page says: "${odds.summary}" / "${said}"`);
+    ok(`odds_from_here agrees with the From here view: ${said}`);
+
     const lifeView = await good(page, 'show_view', { life_path: life.path });
     expect(lifeView.view === 'life-stories' && new URL(page.url()).pathname === '/life-stories' && new URL(page.url()).searchParams.get('path') === String(life.path), `show_view opens one life: ${page.url()}`);
     ok('show_view with life_path opens that simulated life in Life stories');
@@ -288,7 +312,7 @@ try {
     // ---- auto-apply, scenarios, undo ----
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const section2 = page.getByTestId('agent-settings');
-    await section2.getByText(/This browser offers WebMCP, so an AI agent running in it can call FIRESight's 24 tools/).waitFor();
+    await section2.getByText(/This browser offers WebMCP, so an AI agent running in it can call FIRESight's 25 tools/).waitFor();
     await section2.getByRole('switch', { name: 'Apply agent changes without asking' }).click();
     await page.keyboard.press('Escape');
     expect((await settings(page)).autoApply === true, 'the auto-apply setting is on');

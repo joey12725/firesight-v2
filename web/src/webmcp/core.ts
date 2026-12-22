@@ -131,23 +131,25 @@ export async function invokeTool(tool: AgentTool, ctx: AgentContext, rawInput: u
   }
 }
 
-/** A tool as `document.modelContext.registerTool` takes it. */
+/** A tool as `document.modelContext.registerTool` takes it. `outputSchema` is read from Chrome 159 on and ignored before. */
 export interface WebMcpToolDefinition {
   name: string;
   title: string;
   description: string;
   inputSchema: object;
+  outputSchema: object;
   annotations: { readOnlyHint: boolean; consequentialHint: boolean; untrustedContentHint: boolean };
   execute(input: unknown, options?: unknown): Promise<ToolResult>;
 }
 
-/** The WebMCP form of a tool, bound to a context. The schema is copied so the browser cannot be handed our frozen literals. */
+/** The WebMCP form of a tool, bound to a context. The schemas are copied so the browser cannot be handed our frozen literals. */
 export function toDefinition(tool: AgentTool, ctx: AgentContext): WebMcpToolDefinition {
   return {
     name: tool.name,
     title: tool.title,
     description: tool.description,
     inputSchema: JSON.parse(JSON.stringify(tool.inputSchema)) as object,
+    outputSchema: JSON.parse(JSON.stringify(tool.outputSchema)) as object,
     annotations: { ...tool.annotations },
     execute: (input, options) => invokeTool(tool, ctx, input, options),
   };

@@ -31,7 +31,7 @@ export interface ToolCall {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each tool is typed at its definition; the registry is heterogeneous
-export interface AgentTool<I = any> {
+export interface ToolSpec<I = any> {
   /** 1 to 128 characters of [A-Za-z0-9_.-]. */
   name: string;
   title: string;
@@ -49,6 +49,12 @@ export interface AgentTool<I = any> {
   /** False for the one tool that must answer while the app is still starting. */
   awaitReady?: boolean;
   run(input: I, ctx: AgentContext, call: ToolCall): Promise<Json>;
+}
+
+/** A tool ready to register: with the shape of what it returns (output-schemas.ts). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as ToolSpec
+export interface AgentTool<I = any> extends ToolSpec<I> {
+  outputSchema: JsonSchema & { type: 'object' };
 }
 
 /** A failure the calling agent should read and act on. Becomes `{ ok: false, error: { code, message }, ...extra }`. */

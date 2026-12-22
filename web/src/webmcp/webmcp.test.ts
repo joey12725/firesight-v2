@@ -12,10 +12,13 @@ import type { Profile } from '@/engine/types';
 import { useProfileStore, type Scenario } from '@/state/profile-store';
 import { startRunController, useRunStore, type RunState } from '@/state/run-store';
 import { useSettings } from '@/state/settings-store';
+import { buildMap, readPin } from '@/views/from-here/model';
+import { pinSentence } from '@/views/from-here/text';
 import { VIEWS } from '@/views/registry';
 import { activityEnd, activityStart, answerApproval, answerConsent, askApproval, askConsent, MAX_LOG, resetAgentState, resetConsent, useAgent, withdrawApprovals, type AgentAccess } from './agent-store';
 import { chartsPending, mountedCharts, registerChart, type ChartEntry } from './chart-registry';
 import { invokeTool, toDefinition, type WebMcpToolDefinition } from './core';
+import { validateInput } from '@/assistant/agent/validate-input';
 import { GUIDE_TOPICS, guideEssentials, guideTopic, SCHEMA_MAP } from './guide';
 import { agentPlanStore } from './plan-bridge';
 import { findModelContext, registerTools, registerWebMcp, type ModelContextLike } from './register';
@@ -170,7 +173,12 @@ const tool = (name: string) => {
   if (!found) throw new Error(`no tool ${name}`);
   return found;
 };
-const call = (name: string, input: unknown = {}, options?: unknown): Promise<ToolResult> => invokeTool(tool(name), world.ctx, input, options);
+/** Every result any test sees, good or refused, is held to the schema the tool declares: an agent may reject one that is not. */
+const call = async (name: string, input: unknown = {}, options?: unknown): Promise<ToolResult> => {
+  const result = await invokeTool(tool(name), world.ctx, input, options);
+  expect(validateInput(tool(name).outputSchema, JSON.parse(JSON.stringify(result)), name), name).toEqual([]);
+  return result;
+};
 /** A call that must succeed; the result as loose JSON for assertions. */
 async function ok(name: string, input: unknown = {}): Promise<Json> {
   const result = await call(name, input);
@@ -298,6 +306,35 @@ describe('registration', () => {
   });
 });
 
+describe('the draft\'s ToolManager', () => {
+  it('is used when the window has one, with the text and schemas under naturalLanguageProperties', async () => {
+    const registered: Record<string, unknown>[] = [];
+    const waited: unknown[] = [];
+    const manager = {
+      registerTool(this: unknown, definition: Record<string, unknown>, options?: { signal?: AbortSignal }) {
+        expect(this).toBe(manager);
+        registered.push(definition);
+        options?.signal?.addEventListener('abort', () => registered.splice(registered.indexOf(definition), 1));
+        return Promise.resolve();
+      },
+      waitForToolsUntil: (promise: unknown) => waited.push(promise),
+    };
+    const old = { registerTool: () => { throw new Error('registered twice'); } };
+    const context = findModelContext({ modelContext: old }, {}, { toolManager: manager })!;
+    const registration = registerTools(context, AGENT_TOOLS.map((t) => toDefinition(t, world.ctx)));
+    await registration.done;
+    expect(registered.map((d) => d.name)).toEqual(AGENT_TOOL_NAMES);
+    for (const d of registered) {
+      expect(Object.keys(d).sort()).toEqual(['execute', 'name', 'naturalLanguageProperties']);
+      expect(Object.keys(d.naturalLanguageProperties as object).sort()).toEqual(['annotations', 'description', 'inputSchema', 'outputSchema', 'title']);
+    }
+    context.waitForToolsUntil?.(Promise.resolve());
+    expect(waited).toHaveLength(1);
+    registration.dispose();
+    expect(registered).toEqual([]);
+  });
+});
+
 describe('registerWebMcp', () => {
   const globals = globalThis as { document?: unknown };
   const load = async () => ({ definitions: () => AGENT_TOOLS.map((t) => toDefinition(t, world.ctx)) });
@@ -342,6 +379,26 @@ describe('registerWebMcp', () => {
     expect(refusals).toEqual([]);
   });
 
+  it('tells agents to wait at once, until the tools are in, and survives a browser that refuses to be told', async () => {
+    const context = promiseContext();
+    let toolsWhenReady = -1;
+    context.waitForToolsUntil = (promise) => void promise.then(() => (toolsWhenReady = context.tools.size));
+    globals.document = { modelContext: context };
+    registerWebMcp({ ready: () => new Promise(() => {}), load });
+    await settle(() => toolsWhenReady >= 0);
+    // All there, although the app itself never became ready.
+    expect(toolsWhenReady).toBe(AGENT_TOOLS.length);
+
+    const strict = promiseContext();
+    strict.waitForToolsUntil = () => {
+      throw new DOMException('Not allowed', 'NotAllowedError');
+    };
+    globals.document = { modelContext: strict };
+    registerWebMcp({ ready: async () => {}, load });
+    await settle(() => useAgent.getState().available);
+    expect(strict.tools.size).toBe(AGENT_TOOLS.length);
+  });
+
   it('withdraws everything and records why when the browser refuses the tools', async () => {
     const context = promiseContext();
     context.tools.set('get_plan', {} as WebMcpToolDefinition);
@@ -359,7 +416,7 @@ describe('the tool set', () => {
   it('is these tools, by these names', () => {
     expect(AGENT_TOOL_NAMES).toEqual([
       'create_plan', 'edit_plan', 'explain_tax', 'get_app_state', 'get_chart_data', 'get_guide', 'get_plan', 'get_results', 'get_schema', 'inspect_life', 'list_charts', 'list_scenarios',
-      'lookup_cost_of_living', 'open_demo', 'open_plan', 'rank_levers', 'remove_scenario', 'run_simulation', 'set_scenario_enabled', 'show_view', 'solve', 'sweep', 'try_scenario', 'undo_agent_edit',
+      'lookup_cost_of_living', 'odds_from_here', 'open_demo', 'open_plan', 'rank_levers', 'remove_scenario', 'run_simulation', 'set_scenario_enabled', 'show_view', 'solve', 'sweep', 'try_scenario', 'undo_agent_edit',
     ]);
     expect(AGENT_TOOL_NAMES).not.toContain('show_chart');
   });
@@ -379,14 +436,20 @@ describe('the tool set', () => {
       expect(t.annotations.readOnlyHint && t.annotations.consequentialHint, t.name).toBe(false);
     }
     const size = JSON.stringify(AGENT_TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations }))).length;
-    expect(size).toBeLessThan(42_000);
+    // An agent reads all of this before its first call: about 1,700 characters a tool.
+    expect(size).toBeLessThan(42_500);
+    for (const t of AGENT_TOOLS) {
+      expect(t.outputSchema, t.name).toMatchObject({ type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' }, error: { type: 'object' } } });
+      expect(toDefinition(t, world.ctx).outputSchema, t.name).toEqual(t.outputSchema);
+    }
+    expect(JSON.stringify(AGENT_TOOLS.map((t) => t.outputSchema)).length).toBeLessThan(16_500);
   });
 
   it('marks writes as consequential, reads as read-only, and anything echoing user text as untrusted', () => {
     const where = (pick: (t: (typeof AGENT_TOOLS)[number]) => boolean) => AGENT_TOOLS.filter(pick).map((t) => t.name);
     expect(where((t) => t.annotations.consequentialHint)).toEqual(['create_plan', 'edit_plan', 'open_demo', 'open_plan', 'remove_scenario', 'undo_agent_edit']);
     expect(where((t) => !t.annotations.readOnlyHint && !t.annotations.consequentialHint)).toEqual(['set_scenario_enabled', 'show_view', 'try_scenario']);
-    for (const name of ['get_plan', 'get_results', 'list_charts', 'get_chart_data', 'list_scenarios', 'inspect_life', 'get_app_state', 'create_plan', 'edit_plan']) {
+    for (const name of ['get_plan', 'get_results', 'odds_from_here', 'list_charts', 'get_chart_data', 'list_scenarios', 'inspect_life', 'get_app_state', 'create_plan', 'edit_plan']) {
       expect(tool(name).annotations.untrustedContentHint, name).toBe(true);
     }
     // Only static text and the state tool answer before the user has let agents in.
@@ -1257,6 +1320,7 @@ describe('the engine tools', () => {
       lookup_cost_of_living: { from: 'Denver', to: 'Lisbon' },
       show_view: { view: 'outcomes' },
       get_results: {},
+      odds_from_here: { age: 60, savings: 1_500_000 },
       list_charts: {},
       get_chart_data: { chart: 'c' },
       list_scenarios: {},
@@ -1308,6 +1372,49 @@ describe('the engine tools', () => {
 
 // Last in the file: `startRunController` cannot be stopped, so from here on every plan that is
 // opened is simulated by the real run store, on whatever `pagePool` holds.
+describe('odds_from_here', () => {
+  it('reads the page\'s own run at a spot, in the words of the From here view', async () => {
+    openDemo();
+    await finishRun(6_000);
+    const summary = world.run.summary!;
+    const map = buildMap(summary);
+    const result = await ok('odds_from_here', { age: 65, savings: 1_500_000 });
+    const index = summary.axis.ages.findIndex((a) => Math.floor(a) === 65);
+    const pin = { index, balance: Math.log2(1_500_000) };
+    const reading = readPin(map, 'retired', pin, 85)!;
+    expect(result).toMatchObject({ complete: true, lives: 6_000, at: { age: 65, savings: 1_500_000, work: 'stopped' }, counted: reading.lives, summary: pinSentence(reading, 'retired', pin, summary.axis.ages[index]!, 85) });
+    expect((result.held as { p: number }).p).toBeCloseTo(reading.share, 3);
+    expect(result.room_to_fall).toBeGreaterThan(0);
+    // Less money, less room; far too little is short of the line, not silent.
+    const poorer = await ok('odds_from_here', { age: 65, savings: 1_000_000 });
+    expect(poorer.room_to_fall as number).toBeLessThan(result.room_to_fall as number);
+    expect(JSON.stringify(result).length).toBeLessThan(3_000);
+  }, 60_000);
+
+  it('gives no room to fall while working, and says so when nobody stood there', async () => {
+    openDemo();
+    await finishRun(6_000);
+    const working = await ok('odds_from_here', { age: 45, savings: 1_000_000, work: 'working', keep_above: 95 });
+    expect(working).toMatchObject({ at: { work: 'working' }, room_to_fall: null });
+    expect(working.held).not.toBeNull();
+    for (const spot of [{ age: 38, savings: 1_000_000 }, { age: 119, savings: 1_000_000 }, { age: 65, savings: 5 }]) {
+      const none = await ok('odds_from_here', spot);
+      expect(none, JSON.stringify(spot)).toMatchObject({ held: null, room_to_fall: null });
+      expect(none.summary).toMatch(/too few/i);
+      expect((none.map_covers as { ages: number[] }).ages).toHaveLength(2);
+    }
+    expect(await failure('odds_from_here', { age: 65, savings: 0 })).toMatchObject({ code: 'invalid_input' });
+    expect(await failure('odds_from_here', { age: 65, savings: 1e6, keep_above: 80 })).toMatchObject({ code: 'invalid_input' });
+  }, 60_000);
+
+  it('never answers from the run before the latest change', async () => {
+    openDemo();
+    await finishRun();
+    world.setRun({ stale: true, status: 'running' });
+    expect(await failure('odds_from_here', { age: 65, savings: 1e6, wait: false })).toMatchObject({ code: 'still_running', retryable: true });
+  });
+});
+
 describe('get_results on the real run store', () => {
   let comparisons: 'answer' | 'fail' = 'answer';
 

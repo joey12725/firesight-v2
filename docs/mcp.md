@@ -77,7 +77,7 @@ are shared or committed.
 | Tool | Needs | What it does |
 |---|---|---|
 | `get_guide` | | The rules for working with a plan: where figures may come from, how to read results, the patch syntax, what the model leaves out. The same text the in-page tools serve, with this server's tool names. |
-| `get_plan_schema` | | The plan format: the map of every field, or one type's exact fields, allowed values and defaults. |
+| `get_plan_schema` | | The plan format: the map of the main fields, or one type's exact fields, allowed values and defaults. |
 | `validate_plan` | | Checks profile JSON with the engine without saving it. Returns the validation report and, for a valid plan, what it implies before any simulation. |
 | `list_plans` | read | The account's plans: id, name, rev, who last wrote it, link. No contents. |
 | `get_plan` | read | One plan: compact (only what differs from the defaults, with the ids patches use) or `full`. |
