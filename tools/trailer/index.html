@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>FIRESight trailer</title>
+<style>
+@font-face{font-family:Geist;src:url(node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2);font-weight:100 900}
+@font-face{font-family:GeistMono;src:url(node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2);font-weight:100 900}
+*{margin:0;box-sizing:border-box}
+body{width:1920px;height:1080px;overflow:hidden;background:#000;color:#fbf3ec;font-family:Geist;font-feature-settings:"tnum"}
+canvas#gl{position:absolute;inset:0;width:1920px;height:1080px}
+#text{position:absolute;inset:0}
+.t{position:absolute;white-space:nowrap;line-height:1.04;letter-spacing:-.035em;font-weight:600;text-shadow:0 0 60px rgb(0 0 0/.75),0 2px 18px rgb(0 0 0/.55)}
+.t.c{left:0;right:0;text-align:center}
+.t .w{display:inline-block;white-space:pre;will-change:transform}
+.t b{font-weight:inherit;color:#ff8a4c}
+.ev{position:absolute;left:0;top:0;opacity:0}.ev i{position:absolute;left:0;top:0;width:2px;background:linear-gradient(#ffb48a,#ffb48a22)}.ev span{position:absolute;left:14px;top:-8px;white-space:nowrap;font-weight:600;font-size:36px;letter-spacing:-.02em;text-shadow:0 0 20px #000}.ev small{display:block;font-weight:400;font-size:27px;color:#d3bfb2;letter-spacing:0;margin-top:2px}
+.count{position:absolute;left:0;right:0;top:850px;text-align:center;font-weight:700;font-size:150px;line-height:1;letter-spacing:-.05em;color:#ff8a4c;text-shadow:0 0 60px #000,0 0 14px rgb(0 0 0/.6)}.count small{font-weight:500;font-size:44px;letter-spacing:-.02em;color:#fbf3ec;margin-left:26px}
+</style>
+<canvas id="gl" width="1920" height="1080"></canvas><div id="text"></div>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js"}}</script>
+<script type="module" src="src/main.js"></script>
