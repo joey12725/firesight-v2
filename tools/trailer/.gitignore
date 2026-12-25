@@ -1,7 +1,8 @@
 node_modules
 data/cap
 __pycache__
-brian
+v4
+fit
 .h
 *.mp4
 *.mp3

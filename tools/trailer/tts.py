@@ -1,41 +1,49 @@
-"""The voiceover script and its timing. Reads the ElevenLabs key from a header file, .h, containing `xi-api-key: ...` (never commit it)."""
-import json,sys,subprocess,os
-V={'brian':'nPczCjzI2devNBz1zQrb','george':'JBFqnCBsd6RMkjVDRZzb'}
-# id, start, latest end, text, speed
-L=[('01',3.35,7.7,'What if you could see your future?',0.74),
-('02',8.0,10.7,'And know the day you could stop working?',.98),
-('03',11.5,14.8,'Most retirement calculators show you just one single line.',1.0),
-('04',15.0,18.6,'They pretend that every year will be an average year.',1.0),
-('05',19.45,21.8,'But real life doesn’t work that way.',0.9),
-('06',22.1,27.0,'FireSight plays out your whole life, month by month. The good years, and the bad ones.',1.0),
-('07',27.35,29.6,'Then, it does it again.',0.82),
-('08',29.95,32.5,'And again. A hundred thousand times.',1.14),
-('09',33.3,37.8,'FireSight. It shows you how likely your retirement plan is to work.',0.92),
-('10',38.1,43.1,'Others give you one guess. FireSight tests your plan against a hundred years of real history.',1.08),
-('11',43.3,44.2,'Change your job.',1.1),('12',44.3,45.2,'Your family.',1.05),('13',45.3,46.2,'Your home.',1.05),('14',46.3,47.2,'Your health.',1.05),('15',47.3,48.2,'Your taxes.',1.05),('16',48.25,49.3,'Even the markets.',1.1),
-('17',49.4,51.5,'Over four hundred settings, all yours.',1.1),
-('18',51.75,53.8,'Any family. Any plan.',0.9),
-('19',54.2,56.4,'When could you stop working?',0.88),
-('20',56.75,59.1,'How good could it get? How bad?',0.95),
-('21',59.4,61.8,'How much could you lose, and still be okay?',1.08),
-('22',62.05,64.4,'Where will your money go?',0.82),
-('23',64.7,67.1,'What if your company fails? Or makes it big?',1.1),
-('24',67.4,69.7,'Which choices matter most?',0.86),
-('25',70.05,72.4,'What if you change just one thing?',0.86),
-('26',72.7,75.1,'You can even step inside a single life.',1.05),
-('27',75.6,78.3,'A hundred thousand futures. All in one place.',1.0),
-('28',78.65,81.0,'You can’t know the future.',0.8),
-('29',81.3,83.8,'But now, you can see your odds.',.92),
-('30',84.1,89.0,'FireSight. It’s free, it’s private, and it runs right in your browser.',0.92)]
-if __name__=='__main__':
-  who=sys.argv[1]; ids=sys.argv[2].split(',') if len(sys.argv)>2 else [l[0] for l in L]; os.makedirs(who,exist_ok=True)
-  for i,(k,a,b,t,s) in enumerate(L):
-    if k not in ids: continue
-    body=dict(text=t,model_id='eleven_multilingual_v2',seed=11,voice_settings=dict(stability=.5,similarity_boost=.8,style=.3,use_speaker_boost=True,speed=s))
-    if i: body['previous_text']=L[i-1][3]
-    if i+1<len(L): body['next_text']=L[i+1][3]
-    f=f'{who}/{k}.mp3'
-    r=subprocess.run(['curl','-sS','-m','60','-H','@.h','-H','content-type: application/json','-d',json.dumps(body),'-o',f,'-w','%{http_code}',f'https://api.elevenlabs.io/v1/text-to-speech/{V[who]}?output_format=mp3_44100_128'],capture_output=True,text=True)
-    if r.stdout!='200': print(k,r.stdout,open(f,errors='ignore').read()[:300]); break
-    subprocess.run(['ffmpeg','-y','-loglevel','error','-i',f,'-af','silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse','-ar','48000',f'{who}/{k}.wav'])
-    d=float(subprocess.run(['ffprobe','-v','0','-show_entries','format=duration','-of','csv=p=0',f'{who}/{k}.wav'],capture_output=True,text=True).stdout); print(k,round(d,2),'/',round(b-a,2),'OVER' if d>b-a+.05 else '')
+"""The voiceover script, read by ElevenLabs v4 (voice: Brian) in three takes per line; fit.py picks and places them.
+Reads the API key from a header file, .h, containing `xi-api-key: ...` (never commit it)."""
+import json, os, subprocess
+from concurrent.futures import ThreadPoolExecutor
+VOICE = 'nPczCjzI2devNBz1zQrb'
+# id, direction, line. "FireSight" is spelled the way it is said.
+LINES = [
+    ('01', '[deep, hushed, full of wonder]', 'What if you could see your future?'),
+    ('02', '[deep, hushed, full of wonder]', 'And know the day you could stop working?'),
+    ('03', '[calm, confident narrator]', 'Most retirement calculators show you just one single line.'),
+    ('04', '[calm, confident narrator]', 'They pretend that every year will be an average year.'),
+    ('05', '[bold, epic movie trailer voice]', 'But real life doesn’t work that way.'),
+    ('06', '[calm, confident narrator]', 'FireSight plays out your whole life, month by month. The good years, and the bad ones.'),
+    ('07', '[punchy, building energy]', 'Then, it does it again.'),
+    ('08', '[bold, epic movie trailer voice]', 'And again. A hundred thousand times.'),
+    ('09', '[bold, epic movie trailer voice]', 'FireSight. It shows you how likely your retirement plan is to work.'),
+    ('10', '[calm, confident narrator]', 'Others give you one guess. FireSight tests your plan against a hundred years of real history.'),
+    ('list', '[punchy narrator, steady rhythm, building energy]', 'Change your job. Your family. Your home. Your health. Your taxes. Even the markets.'),
+    ('17s', '[bold, epic movie trailer voice]', 'Over four hundred settings.'),
+    ('18', '[punchy, building energy]', 'Any family. Any plan.'),
+    ('19', '[curious, intense]', 'When could you stop working?'),
+    ('20', '[curious, intense]', 'How good could it get? How bad?'),
+    ('21', '[curious, intense]', 'How much could you lose, and still be okay?'),
+    ('22', '[curious, intense]', 'Where will your money go?'),
+    ('23', '[curious, intense]', 'What if your company fails? Or makes it big?'),
+    ('24', '[curious, intense]', 'Which choices matter most?'),
+    ('25', '[curious, intense]', 'What if you change just one thing?'),
+    ('26', '[curious, intense]', 'You can even step inside a single life.'),
+    ('27', '[bold, epic movie trailer voice]', 'A hundred thousand futures. All in one place.'),
+    ('28', '[warm, slow, sincere]', 'You can’t know the future.'),
+    ('29', '[warm, slow, sincere]', 'But now, you can see your odds.'),
+    ('30', '[warm, slow, sincere]', 'FireSight. It’s free, it’s private, and it runs right in your browser.'),
+]
+TRIM = 'silenceremove=start_periods=1:start_threshold=-42dB,areverse,' * 2
+
+def take(job):
+    i, seed = job; k, direction, text = LINES[i]; f = f'v4/{k}_{seed}'
+    body = dict(text=f'{direction} {text}', model_id='eleven_v4', seed=seed, voice_settings=dict(stability=0.45, similarity_boost=0.8, use_speaker_boost=True))
+    if i: body['previous_text'] = LINES[i - 1][2]
+    if i + 1 < len(LINES): body['next_text'] = LINES[i + 1][2]
+    r = subprocess.run(['curl', '-sS', '-m', '90', '-H', '@.h', '-H', 'content-type: application/json', '-d', json.dumps(body), '-o', f + '.mp3', '-w', '%{http_code}',
+                        f'https://api.elevenlabs.io/v1/text-to-speech/{VOICE}?output_format=mp3_44100_128'], capture_output=True, text=True)
+    if r.stdout != '200': return f'{f}: HTTP {r.stdout}'
+    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', f + '.mp3', '-af', TRIM.rstrip(','), '-ac', '1', '-ar', '48000', f + '.wav'], check=True)
+    return f
+
+if __name__ == '__main__':
+    os.makedirs('v4', exist_ok=True)
+    with ThreadPoolExecutor(4) as ex: print(*ex.map(take, [(i, s) for i in range(len(LINES)) for s in (11, 22, 33)]), sep='\n')

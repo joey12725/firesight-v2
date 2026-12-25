@@ -7,7 +7,7 @@ output for the demo households; the one exception is the "one single line" chart
 |---|---|
 | `src/main.js` | The timeline: every scene and every on-screen line, cut to the song's 90 BPM grid (`src/time.js`) |
 | `src/ball.js`, `futures.js`, `shatter.js`, `panels.js`, `post.js` | Crystal ball, simulated lives, glass, app footage and settings corridor, bloom |
-| `tts.py`, `mix.py` | The voiceover script with its timings, and the mix with the song |
+| `tts.py`, `fit.py`, `mix.py` | The voiceover script (ElevenLabs v4), the chosen takes and their timings, and the mix with the song |
 | `capture.mjs`, `shots.py` | Film the real app's charts into `data/cap`, and index the footage |
 | `paths.py`, `params.py` | Pull 3,000 simulated lives and the list of settings from the engine |
 | `render.mjs` | `still <times> <dir>` for PNG stills, `frames <from> <to> <fps> <dir> <browsers>` for the film |

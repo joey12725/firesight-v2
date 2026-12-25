@@ -1,11 +1,11 @@
-"""Lay the voiceover over the song, ducking the music under speech. Expects song.wav and brian/*.wav here."""
+"""Lay the voiceover over the song, ducking the music under speech. Expects song.wav and the takes from tts.py (v4/) here."""
 import numpy as np, soundfile as sf, subprocess
-from tts import L
+from fit import P
 SR=48000; N=int(90*SR)
 m,_=sf.read('song.wav'); m=np.pad(m,((0,max(0,N-len(m))),(0,0)))[:N]
 v=np.zeros(N)
-for k,a,b,_,_ in L:
-  x,sr=sf.read(f'brian/{k}.wav'); x=x if x.ndim==1 else x.mean(1); x=x/ (np.sqrt(np.mean(x[np.abs(x)>.02]**2)))*.13; i=int(a*SR); v[i:i+len(x)]+=x[:N-i]
+for k,_,a,*_ in P:
+  x,sr=sf.read(f'fit/{k}.wav'); x=x if x.ndim==1 else x.mean(1); x=x/ (np.sqrt(np.mean(x[np.abs(x)>.02]**2)))*.13; i=int(a*SR); v[i:i+len(x)]+=x[:N-i]
 # gentle room
 rng=np.random.default_rng(1); ir=rng.standard_normal((int(1.6*SR),2))*np.exp(-np.arange(int(1.6*SR))/SR*4.2)[:,None]
 from scipy.signal import fftconvolve,butter,sosfilt
